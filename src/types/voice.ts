@@ -1,5 +1,6 @@
 import type { Mood, Score } from "chimera-kit";
 import type { TelemetryTrack } from "../engine/telemetry/telemetryTrack";
+import type { InputLanguage, Prepared, SoundNote } from "../lang";
 
 /** The three calibrated bodies of CHIMERA's continuous voice space. */
 export type BodyPreset = "male" | "female" | "child";
@@ -60,4 +61,10 @@ export interface SynthesisResult {
   score: Score;
   /** The engine's airway states along the audio. */
   telemetry: TelemetryTrack;
+  /** How the text was read: English by chimera-kit's planner, Korean / IPA by ours. */
+  lang: InputLanguage;
+  /** Korean / IPA: our front end's reading of the text. */
+  prepared?: Prepared;
+  /** Korean / IPA: where each sound of `score` came from (aligned with score.sounds). */
+  notes?: (SoundNote | null)[];
 }

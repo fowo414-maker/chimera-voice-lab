@@ -1,10 +1,17 @@
-import { EXAMPLE_SENTENCES } from "../data/examples";
+import { EXAMPLES } from "../data/examples";
+import type { InputLanguage } from "../lang";
+import { RULE_NAMES } from "../lang/korean/hangul";
 import type { EngineStatus, PlaybackState, SynthesisPhase, SynthesisResult } from "../types/voice";
 import { formatTime } from "../utils/format";
-import { checkText, MAX_TEXT_LENGTH } from "../utils/text";
+import { MAX_TEXT_LENGTH, type TextCheck } from "../utils/text";
+import { Segmented } from "./controls/Segmented";
 
 interface TextPanelProps {
   text: string;
+  lang: InputLanguage;
+  onLangChange: (lang: InputLanguage) => void;
+  /** checkText(text, lang), computed once by the caller. */
+  check: TextCheck;
   onTextChange: (text: string) => void;
   engineStatus: EngineStatus;
   engineError: string | null;
@@ -42,8 +49,7 @@ function describeStatus(p: TextPanelProps): { tone: Tone; text: string } {
 }
 
 export function TextPanel(props: TextPanelProps) {
-  const { text, onTextChange, engineStatus, phase, playback, result, isStale } = props;
-  const check = checkText(text);
+  const { text, lang, check, onTextChange, engineStatus, phase, playback, result, isStale } = props;
   const status = describeStatus(props);
   const synthesizing = phase === "synthesizing";
   const canSpeak = engineStatus === "ready" && !check.error;
@@ -55,7 +61,16 @@ export function TextPanel(props: TextPanelProps) {
         <h2 id="input-title" className="panel__title">
           <span className="panel__index">01</span> Text
         </h2>
-        <span className="panel__aside">English only</span>
+        <Segmented
+          label="Input language"
+          value={lang}
+          onChange={props.onLangChange}
+          options={[
+            { value: "en", label: "English", hint: "English text, read by chimera-kit's own planner" },
+            { value: "ko", label: "한국어", hint: "Hangul, read by this lab's Korean front end (CHIMERA's Korean sound rules)" },
+            { value: "ipa", label: "IPA", hint: "IPA sounds typed directly; only sounds this engine build has" },
+          ]}
+        />
       </div>
 
       <div className="field">
@@ -65,7 +80,7 @@ export function TextPanel(props: TextPanelProps) {
           maxLength={MAX_TEXT_LENGTH}
           rows={6}
           spellCheck={false}
-          placeholder="Type an English sentence…"
+          placeholder={PLACEHOLDER[lang]}
           aria-label="Text to synthesize"
           aria-describedby="text-meta"
           onChange={(e) => onTextChange(e.target.value)}
@@ -88,7 +103,7 @@ export function TextPanel(props: TextPanelProps) {
       <div className="examples">
         <span className="examples__label">Examples</span>
         <div className="examples__list">
-          {EXAMPLE_SENTENCES.map((example) => (
+          {EXAMPLES[lang].map((example) => (
             <button
               key={example.label}
               type="button"
@@ -125,6 +140,8 @@ export function TextPanel(props: TextPanelProps) {
         )}
       </div>
 
+      {lang !== "en" && check.prepared && check.prepared.words.length > 0 && <Pronunciation check={check} lang={lang} />}
+
       {synthesizing && <div className="progress" aria-hidden="true" />}
 
       <div className={`status status--${status.tone}`} role="status" aria-live="polite">
@@ -140,5 +157,56 @@ export function TextPanel(props: TextPanelProps) {
         <p className="note">Text or settings changed since the last render. Speak to hear the new version.</p>
       )}
     </section>
+  );
+}
+
+const PLACEHOLDER: Record<InputLanguage, string> = {
+  en: "Type an English sentence…",
+  ko: "한국어 문장을 입력하세요… (Hangul and numbers)",
+  ipa: "Type IPA, e.g. /həˈloʊ/ or an.njʌŋ.ha.se.jo — ˈ stress, ː long, ʰ aspirated, ˭ unaspirated",
+};
+
+const MAX_WORDS_SHOWN = 14;
+
+/**
+ * How our front end reads the text, before anything is rendered: each word as written, as
+ * pronounced (Korean), its IPA, the rules that changed it and the sounds this engine lacks (⚠).
+ */
+function Pronunciation({ check, lang }: { check: TextCheck; lang: InputLanguage }) {
+  const words = check.prepared!.words;
+  const shown = words.slice(0, MAX_WORDS_SHOWN);
+  return (
+    <details className="pron" open>
+      <summary className="pron__title">
+        {lang === "ko" ? "Pronunciation (G2P)" : "Sounds"} <small>what the engine will be asked to say</small>
+      </summary>
+      <ol className="pron__words">
+        {shown.map((w, i) => (
+          <li key={i} className="pron__word">
+            <span className="pron__written">{w.written}</span>
+            {w.sounded && w.sounded !== w.written && <span className="pron__sounded">[{w.sounded}]</span>}
+            <code className="pron__ipa" title={w.substitutes.length ? `Pronunciation: /${w.ipa}/ · engine: /${w.engineIpa}/` : undefined}>
+              /{w.engineIpa}/{w.substitutes.length > 0 && <span className="pron__warn" title={`Not in this engine build: ${w.substitutes.join(", ")}`}> ⚠</span>}
+            </code>
+            {w.rules.length > 0 && (
+              <span className="pron__rules">
+                {[...new Map(w.rules.map((r) => [r.id, r])).values()].map((r) => (
+                  <span key={r.id} className="pron__rule" title={`${RULE_NAMES[r.id].en}: ${w.rules.filter((x) => x.id === r.id).map((x) => x.detail).join(", ")}`}>
+                    {RULE_NAMES[r.id].ko}
+                  </span>
+                ))}
+              </span>
+            )}
+          </li>
+        ))}
+      </ol>
+      {words.length > shown.length && <p className="pron__more">+ {words.length - shown.length} more words</p>}
+      {lang === "ko" && (
+        <p className="pron__legend">
+          kʰ aspirated (+ [h]) · k͈ tense (+ a brief [ʔ]): this engine can&apos;t set aspiration per sound · ⚠ a sound this
+          engine build lacks, replaced by the nearest it has (tɕ→tʃ, ɕ→ʃ)
+        </p>
+      )}
+    </details>
   );
 }

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Footer } from "./components/Footer";
 import { Header } from "./components/Header";
 import { OutputPanel } from "./components/OutputPanel";
@@ -8,7 +8,8 @@ import { AnatomyInspector } from "./components/tract/AnatomyInspector";
 import { ArticulationControls } from "./components/tract/ArticulationControls";
 import { PhonemeTimeline } from "./components/tract/PhonemeTimeline";
 import { VocalTractVisualizer } from "./components/tract/VocalTractVisualizer";
-import { EXAMPLE_SENTENCES } from "./data/examples";
+import { EXAMPLES } from "./data/examples";
+import type { InputLanguage } from "./lang";
 import { renderKey } from "./engine/voiceOptions";
 import { useAudioPlayer } from "./hooks/useAudioPlayer";
 import { useChimera } from "./hooks/useChimera";
@@ -40,17 +41,24 @@ export default function App() {
   const { player, state: playback } = useAudioPlayer();
   const voice = useVoiceSettings();
   const speech = useSpeech(engine.engine, player);
-  const [text, setText] = useState(EXAMPLE_SENTENCES[0].text);
+  // each input language keeps its own text, so switching back finds it again
+  const [lang, setLang] = useState<InputLanguage>("en");
+  const [texts, setTexts] = useState<Record<InputLanguage, string>>({ en: EXAMPLES.en[0].text, ko: EXAMPLES.ko[0].text, ipa: EXAMPLES.ipa[0].text });
+  const text = texts[lang];
   const [downloading, setDownloading] = useState(false);
   const lab = useChimera(player, speech.result);
   const speechMode = lab.mode === "speech";
 
   // Does the audio on screen still match the current text and settings?
-  const check = checkText(text);
-  const isStale = speech.result !== null && speech.result.key !== renderKey(check.text, voice.settings);
+  const check = useMemo(() => checkText(text, lang), [text, lang]);
+  const isStale = speech.result !== null && speech.result.key !== renderKey(check.text, voice.settings, lang);
 
   const handleTextChange = (next: string) => {
-    setText(next);
+    setTexts((all) => ({ ...all, [lang]: next }));
+    speech.clearError();
+  };
+  const handleLangChange = (next: InputLanguage) => {
+    setLang(next);
     speech.clearError();
   };
 
@@ -77,7 +85,7 @@ export default function App() {
     setDownloading(true);
     try {
       // The file must match the current settings: re-render first if they changed.
-      const result = isStale || !speech.result ? await speech.synthesize(text, voice.settings) : speech.result;
+      const result = isStale || !speech.result ? await speech.synthesize(text, voice.settings, lang) : speech.result;
       if (result) downloadFile(encodeWav(result.audio, result.sampleRate), wavFilename(result), "audio/wav");
     } finally {
       setDownloading(false);
@@ -93,6 +101,9 @@ export default function App() {
             <>
               <TextPanel
                 text={text}
+                lang={lang}
+                onLangChange={handleLangChange}
+                check={check}
                 onTextChange={handleTextChange}
                 engineStatus={engine.status}
                 engineError={engine.error}
@@ -103,7 +114,7 @@ export default function App() {
                 result={speech.result}
                 isStale={isStale}
                 error={speech.error}
-                onSpeak={() => void speech.speak(text, voice.settings)}
+                onSpeak={() => void speech.speak(text, voice.settings, lang)}
                 onCancel={speech.cancel}
                 onPlayPause={handlePlayPause}
                 onStop={() => player.stop()}
@@ -132,12 +143,12 @@ export default function App() {
         </section>
 
         <div className="layout__right">
-          <AnatomyInspector readout={lab.readout} mode={lab.mode} />
+          <AnatomyInspector readout={lab.readout} mode={lab.mode} result={speech.result} />
         </div>
 
         <div className="layout__bottom">
           {speechMode && (
-            <PhonemeTimeline score={speech.result?.score ?? null} player={player} playback={playback} onError={speech.reportError} />
+            <PhonemeTimeline score={speech.result?.score ?? null} notes={speech.result?.notes} player={player} playback={playback} onError={speech.reportError} />
           )}
           <OutputPanel
             live={speechMode ? undefined : lab.manual.phonating}

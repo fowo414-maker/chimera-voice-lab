@@ -1,5 +1,6 @@
 import type { BodySpec, WorkerStreamOptions } from "chimera-kit";
 import type { PhysicalParam, VoiceSettings } from "../types/voice";
+import type { InputLanguage } from "../lang";
 import type { SynthRequest } from "./chimera.worker";
 
 /**
@@ -41,8 +42,9 @@ export function toRenderOptions(settings: VoiceSettings): WorkerStreamOptions {
  * CHIMERA renders deterministically: the same text and options always give the same samples.
  * So (text, options) identifies a rendering, and an equal key can reuse the previous audio.
  */
-export function renderKey(text: string, settings: VoiceSettings): string {
-  return JSON.stringify([text.trim(), toRenderOptions(settings)]);
+export function renderKey(text: string, settings: VoiceSettings, lang: InputLanguage = "en"): string {
+  const options = toRenderOptions(settings);
+  return JSON.stringify(lang === "en" ? [text.trim(), options] : [lang, text.trim(), options]);
 }
 
 /** The options our own engine worker takes (chimera.worker.ts): the same data, posted as-is. */

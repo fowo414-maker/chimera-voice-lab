@@ -1,3 +1,4 @@
+import type { SoundNote } from "../../lang";
 import type { Score } from "chimera-kit";
 import { useEffect, useRef, useState } from "react";
 import { phoneInfo } from "../../engine/anatomy/phonetics";
@@ -10,6 +11,8 @@ import { Segmented } from "../controls/Segmented";
 
 interface PhonemeTimelineProps {
   score: Score | null;
+  /** Korean / IPA: where each sound came from (a ⚠ marks a stand-in for a sound the engine lacks). */
+  notes?: (SoundNote | null)[];
   player: AudioPlayer;
   playback: PlaybackState;
   onError: (message: string) => void;
@@ -31,7 +34,7 @@ const PX_PER_S = 260;
  * selection; Loop repeats the selection (the player's native loop, sample-accurate).
  * The playhead and the current-sound highlight are updated directly in the DOM each frame.
  */
-export function PhonemeTimeline({ score, player, playback, onError }: PhonemeTimelineProps) {
+export function PhonemeTimeline({ score, notes, player, playback, onError }: PhonemeTimelineProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const headRef = useRef<HTMLDivElement>(null);
   const soundRefs = useRef<(HTMLButtonElement | null)[]>([]);
@@ -155,6 +158,8 @@ export function PhonemeTimeline({ score, player, playback, onError }: PhonemeTim
             <div className="timeline__sounds">
               {score.sounds.map((s, i) => {
                 const info = phoneInfo(s.sound);
+                const note = notes?.[i] ?? null;
+                const origin = note ? ` · ${note.grapheme ? `${note.grapheme} ` : ""}${note.role === "aspiration" ? "(aspiration)" : note.role === "tense-release" ? "(tense release)" : ""}${note.substitute ? ` ⚠ stands in for /${note.target}/` : ""}` : "";
                 const selected = selection && i >= Math.min(selection.a, selection.b) && i <= Math.max(selection.a, selection.b);
                 return (
                   <button
@@ -163,10 +168,10 @@ export function PhonemeTimeline({ score, player, playback, onError }: PhonemeTim
                       soundRefs.current[i] = el;
                     }}
                     type="button"
-                    className={`timeline__sound timeline__sound--${info.manner.replace(/\s/g, "-")}${selected ? " is-selected" : ""}${i === current.current ? " is-current" : ""}`}
+                    className={`timeline__sound timeline__sound--${info.manner.replace(/\s/g, "-")}${note?.substitute ? " is-substitute" : ""}${selected ? " is-selected" : ""}${i === current.current ? " is-current" : ""}`}
                     style={{ left: s.t0 * PX_PER_S, width: Math.max(2, (s.t1 - s.t0) * PX_PER_S - 1) }}
                     onClick={(e) => selectSound(i, e.shiftKey)}
-                    title={`/${s.sound}/ ${info.name} · ${formatTime(s.t0)}–${formatTime(s.t1)} (${Math.round((s.t1 - s.t0) * 1000)} ms)`}
+                    title={`/${s.sound}/ ${info.name}${origin} · ${formatTime(s.t0)}–${formatTime(s.t1)} (${Math.round((s.t1 - s.t0) * 1000)} ms)`}
                     aria-label={`${s.sound === "_" ? "silence" : `sound ${s.sound}`}, ${info.name}, at ${formatTime(s.t0)}`}
                   >
                     {s.sound === "_" ? "·" : s.sound}

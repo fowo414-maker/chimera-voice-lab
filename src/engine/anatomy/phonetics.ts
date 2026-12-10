@@ -6,10 +6,13 @@
  * The descriptions are standard phonetics (IPA chart, General American values), i.e. what each
  * phone *targets*; how the simulated tract actually moves is what the visualization shows.
  * Voicing here is the phone's phonological category; the airway itself shows the real state.
+ *
+ * The rows after the English ones cover the rest of the engine's inventory (src/lang/inventory.ts),
+ * which Korean (ɯ ʔ ɦ ɰ) and IPA input can use. Examples there are words of the language with the sound.
  */
 
 export type Manner =
-  | "plosive" | "nasal" | "fricative" | "affricate" | "approximant" | "lateral approximant" | "tap"
+  | "plosive" | "nasal" | "fricative" | "affricate" | "approximant" | "lateral approximant" | "tap" | "trill"
   | "vowel" | "silence";
 
 export interface PhoneInfo {
@@ -77,6 +80,59 @@ const ROWS: Row[] = [
   ["ʌ", "vowel", "open-mid back unrounded", true, "Tongue mid-low and central-back.", "strut"],
   ["ə", "vowel", "mid central (schwa)", true, "Tongue near its rest position.", "about"],
   ["ɝ", "vowel", "mid central rhotic", true, "Schwa with the tongue bunched as for ɹ.", "nurse"],
+  // ---- the rest of the engine's inventory (Korean and IPA input)
+  ["ʔ", "plosive", "glottal", false, "The vocal folds press shut, then let go: a catch in the voice.", "uh-oh; Korean ㄲ ㄸ ㅃ ㅉ here"],
+  ["ʈ", "plosive", "retroflex", false, "Tongue tip curled back against the palate, then released.", "Hindi ṭ"],
+  ["ɖ", "plosive", "retroflex", true, "Curled-back tongue tip, voiced.", "Hindi ḍ"],
+  ["c", "plosive", "palatal", false, "Tongue front seals against the hard palate.", "Hungarian ty"],
+  ["ɟ", "plosive", "palatal", true, "Tongue front seals on the hard palate, voiced.", "Hungarian gy"],
+  ["q", "plosive", "uvular", false, "Back of the tongue seals against the uvula.", "Arabic q"],
+  ["ɢ", "plosive", "uvular", true, "Uvular closure, voiced.", "Persian gh"],
+  ["ɱ", "nasal", "labiodental", true, "Lower lip on the upper teeth, velum lowered.", "comfort"],
+  ["ɳ", "nasal", "retroflex", true, "Curled-back tip closes the mouth, velum lowered.", "Hindi ṇ"],
+  ["ɲ", "nasal", "palatal", true, "Tongue front closes on the palate, velum lowered.", "Spanish ñ"],
+  ["ɴ", "nasal", "uvular", true, "Tongue back closes at the uvula, velum lowered.", "Japanese ん (end)"],
+  ["ɸ", "fricative", "bilabial", false, "Lips nearly closed: turbulence between them.", "Japanese ふ"],
+  ["β", "fricative", "bilabial", true, "Lips nearly closed, voiced.", "Spanish lobo"],
+  ["ʂ", "fricative", "retroflex", false, "Curled-back tongue tip near the palate.", "Mandarin sh"],
+  ["ʐ", "fricative", "retroflex", true, "Retroflex, voiced.", "Mandarin r"],
+  ["ç", "fricative", "palatal", false, "Tongue front near the hard palate.", "German ich"],
+  ["ʝ", "fricative", "palatal", true, "Palatal, voiced.", "Spanish yo"],
+  ["x", "fricative", "velar", false, "Tongue back near the soft palate.", "German Bach"],
+  ["ɣ", "fricative", "velar", true, "Velar, voiced.", "Spanish lago"],
+  ["χ", "fricative", "uvular", false, "Tongue back near the uvula.", "Dutch g"],
+  ["ʁ", "fricative", "uvular", true, "Uvular, voiced.", "French r"],
+  ["ħ", "fricative", "pharyngeal", false, "Tongue root pulled toward the back of the throat.", "Arabic ḥ"],
+  ["ʕ", "fricative", "pharyngeal", true, "Pharyngeal, voiced.", "Arabic ʿayn"],
+  ["ɦ", "fricative", "glottal", true, "Breathy voice: folds vibrate while partly apart.", "Korean ㅎ between vowels"],
+  ["ɬ", "fricative", "lateral alveolar", false, "Tip on the ridge, air hisses past the sides.", "Welsh ll"],
+  ["ɮ", "fricative", "lateral alveolar", true, "Lateral, voiced.", "Zulu dl"],
+  ["ts", "affricate", "alveolar", false, "A t released into an s.", "cats; German z"],
+  ["dz", "affricate", "alveolar", true, "A d released into a z.", "adze"],
+  ["pf", "affricate", "labiodental", false, "A p released into an f.", "German Pferd"],
+  ["ʋ", "approximant", "labiodental", true, "Lower lip near the upper teeth, without friction.", "Dutch w"],
+  ["ɻ", "approximant", "retroflex", true, "Curled-back tip, no contact.", "Tamil ḻ"],
+  ["ɰ", "approximant", "velar", true, "Tongue back raised, lips spread: a glide toward ɯ.", "Korean 의"],
+  ["ɭ", "lateral approximant", "retroflex", true, "Curled-back tip, air past the sides.", "Tamil ḷ"],
+  ["ʎ", "lateral approximant", "palatal", true, "Tongue front on the palate, air past the sides.", "Italian gli"],
+  ["ɽ", "tap", "retroflex", true, "Curled-back tip flicks forward once.", "Hindi ṛ"],
+  ["r", "trill", "alveolar", true, "Tongue tip vibrates against the ridge in the airflow.", "Spanish perro"],
+  ["ʀ", "trill", "uvular", true, "The uvula vibrates against the tongue back.", "German r (stage)"],
+  ["ʙ", "trill", "bilabial", true, "The lips vibrate in the airflow.", "brrr"],
+  ["ɒ", "vowel", "open back rounded", true, "Tongue low and back, lips rounded.", "British lot"],
+  ["ɐ", "vowel", "near-open central", true, "Tongue low-mid and central.", "Portuguese cama"],
+  ["ɚ", "vowel", "mid central rhotic (unstressed)", true, "Schwa with r-colouring.", "letter"],
+  ["y", "vowel", "close front rounded", true, "Tongue as for i, lips rounded as for u.", "French tu"],
+  ["ø", "vowel", "close-mid front rounded", true, "Tongue as for e, lips rounded.", "French peu"],
+  ["œ", "vowel", "open-mid front rounded", true, "Tongue as for ɛ, lips rounded.", "French peur"],
+  ["ɨ", "vowel", "close central unrounded", true, "Tongue high and central, lips spread.", "Russian ы"],
+  ["ɯ", "vowel", "close back unrounded", true, "Tongue high and back, lips spread (not rounded).", "Korean ㅡ"],
+  ["ɤ", "vowel", "close-mid back unrounded", true, "Tongue mid-high and back, lips spread.", "Mandarin e"],
+  ["aɪ", "vowel", "diphthong a → ɪ", true, "Jaw open, then the tongue rises front.", "price"],
+  ["aʊ", "vowel", "diphthong a → ʊ", true, "Jaw open, then tongue back and lips round.", "mouth"],
+  ["ɔɪ", "vowel", "diphthong ɔ → ɪ", true, "Rounded back vowel gliding to the front.", "choice"],
+  ["eɪ", "vowel", "diphthong e → ɪ", true, "Mid front vowel rising.", "face"],
+  ["oʊ", "vowel", "diphthong o → ʊ", true, "Rounded mid back vowel rising.", "goat"],
 ];
 
 const TABLE = new Map<string, PhoneInfo>(

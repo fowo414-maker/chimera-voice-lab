@@ -2,6 +2,7 @@ import { useCallback, useRef, useState } from "react";
 import type { AudioPlayer } from "../engine/audioPlayer";
 import type { ChimeraEngine } from "../engine/chimeraEngine";
 import { renderKey } from "../engine/voiceOptions";
+import { alignNotes, type InputLanguage } from "../lang";
 import type { SynthesisPhase, SynthesisResult, VoiceSettings } from "../types/voice";
 import { checkText } from "../utils/text";
 
@@ -25,8 +26,8 @@ export function useSpeech(engine: ChimeraEngine | null, player: AudioPlayer) {
   const resultRef = useRef<SynthesisResult | null>(null);
 
   const synthesize = useCallback(
-    async (rawText: string, settings: VoiceSettings): Promise<SynthesisResult | null> => {
-      const check = checkText(rawText);
+    async (rawText: string, settings: VoiceSettings, lang: InputLanguage = "en"): Promise<SynthesisResult | null> => {
+      const check = checkText(rawText, lang);
       if (check.error) {
         setError(check.error);
         setPhase("error");
@@ -38,7 +39,7 @@ export function useSpeech(engine: ChimeraEngine | null, player: AudioPlayer) {
         return null;
       }
 
-      const key = renderKey(check.text, settings);
+      const key = renderKey(check.text, settings, lang);
       // The same render is already running: wait for it instead of restarting it.
       if (pendingRef.current?.key === key) return pendingRef.current.promise;
 
@@ -67,6 +68,7 @@ export function useSpeech(engine: ChimeraEngine | null, player: AudioPlayer) {
           const { audio, sampleRate, score, telemetry } = await engine.synthesize(check.text, settings, {
             signal: controller.signal,
             onProgress: setProgress,
+            draft: check.prepared?.draft,
           });
           const next: SynthesisResult = {
             audio,
@@ -78,6 +80,9 @@ export function useSpeech(engine: ChimeraEngine | null, player: AudioPlayer) {
             key,
             score,
             telemetry,
+            lang,
+            prepared: check.prepared,
+            notes: check.prepared ? alignNotes(score, check.prepared) : undefined,
           };
           player.load(audio, sampleRate);
           resultRef.current = next;
@@ -105,9 +110,9 @@ export function useSpeech(engine: ChimeraEngine | null, player: AudioPlayer) {
 
   /** Synthesize (or reuse) and play from the start. Call from a click handler. */
   const speak = useCallback(
-    async (text: string, settings: VoiceSettings) => {
+    async (text: string, settings: VoiceSettings, lang: InputLanguage = "en") => {
       player.unlock(); // must run before the first await: autoplay policy
-      const rendered = await synthesize(text, settings);
+      const rendered = await synthesize(text, settings, lang);
       if (!rendered) return;
       try {
         await player.play(0);

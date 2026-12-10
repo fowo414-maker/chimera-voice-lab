@@ -14,7 +14,15 @@ npm run preview        # serve the build locally
 npm run verify:engine  # load the real WASM engine in Node and check each setting's effect
 ```
 
-> **Limitation: English only.** chimera-kit 0.1's speech front end reads English text only (README: "currently speaks English"). Korean exists only in the singing-lyrics front end of the original CHIMERA, so a Korean sentence is not pronounced. The UI blocks Korean-only input and warns when input is mixed.
+> **Input languages: English, 한국어, IPA.** English is read by chimera-kit's own planner. Korean and
+> IPA are read by this lab's front ends and rendered by the same engine as a timed score:
+> - **Korean:** pronunciation rules ported from the original CHIMERA's Korean front end; Seoul
+>   intonation; three stop series built from sounds the engine has.
+> - **IPA:** any of the engine's 92 sounds.
+>
+> Sounds this engine build lacks (ɕ tɕ dʑ) are replaced by the nearest one in Korean and marked ⚠;
+> in IPA they are refused. No other TTS is used. Details, measurements and limits:
+> **[docs/KOREAN.md](docs/KOREAN.md)** (Korean).
 
 ---
 
@@ -25,7 +33,8 @@ CHIMERA engine's own vocal-tract state and synced to the audio (Speech Mode), or
 sliders and draggable handles (Manual Mode). How it works, what is engine data and what is an
 estimate, and how it was verified: **[docs/VOCAL_TRACT.md](docs/VOCAL_TRACT.md)** (Korean).
 
-Checks: `npm run verify` (engine settings, geometry port vs. the engine, telemetry path).
+Checks: `npm run verify` (engine settings, geometry port vs. the engine, telemetry path, Korean
+rules vs. the original's tests, Korean/IPA against the real engine).
 
 ## 1. Analysis of the source projects
 
@@ -150,7 +159,8 @@ chimera-kit finds its assets with `new URL("./chimera.wasm", import.meta.url)`. 
 | WASM/dictionary load failure, timeout (20 s) | Shows an error message and the cause URL + **Retry** button, terminates the Worker |
 | Browser without WebAssembly/Worker/AudioContext | Checked before loading, with a message |
 | Empty string, no English characters | Speak disabled, reason shown (the engine would throw `nothing to say`) |
-| Korean mixed in | Warns that that part is skipped |
+| Korean mixed into English (or Latin letters into Korean) | Warns that that part is skipped and names the mode that reads it |
+| IPA with a sound the engine lacks | Error with the nearest sound it has; Speak is disabled (no silent substitution) |
 | Too long (> 500 chars) | `maxlength` + counter (500 chars ≈ 30 s+ of audio) |
 | Speak pressed repeatedly / during synthesis | Previous request aborted, playback stopped → always one utterance |
 | Autoplay restriction | Context unlocked inside the click; if blocked anyway, a "press Play" message |
@@ -165,7 +175,7 @@ chimera-kit finds its assets with `new URL("./chimera.wasm", import.meta.url)`. 
 
 ## 8. Known limitations
 
-- English only (library limitation). Intelligibility is lower than commercial TTS, and the chimera-kit README says itself that "it is still hard to understand".
+- English is read by chimera-kit's planner; Korean and IPA by this lab's front ends, with the limits listed in [docs/KOREAN.md](docs/KOREAN.md) (substituted sounds, approximate tense stops, a textbook intonation model, no native-listener evaluation). Intelligibility is lower than commercial TTS, and the chimera-kit README says itself that "it is still hard to understand".
 - Rendering time is about 1/3 of the audio length (measured: 2.65 s of audio in about 0.87 s).
 - The emotion magnitudes are values chimera-kit set based on studies, not validated with listeners.
 

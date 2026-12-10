@@ -1,17 +1,25 @@
 import type { Readout } from "../../hooks/useChimera";
+import { RULE_NAMES } from "../../lang/korean/hangul";
+import type { SynthesisResult } from "../../types/voice";
 import { formatTime } from "../../utils/format";
 import { type Store, useStore } from "../../utils/store";
 
 interface AnatomyInspectorProps {
   readout: Store<Readout | null>;
   mode: "speech" | "manual";
+  /** For Korean / IPA input: where each sound came from. */
+  result?: SynthesisResult | null;
 }
+
+const LARYNGEAL = { lax: "lax (평음)", aspirated: "aspirated (격음)", tense: "tense (경음)" };
 
 const STRESS = ["unstressed", "primary stress", "secondary stress"];
 
 /** Current sound, its articulation, and the engine's physical state, updated ~10× per second. */
-export function AnatomyInspector({ readout, mode }: AnatomyInspectorProps) {
+export function AnatomyInspector({ readout, mode, result }: AnatomyInspectorProps) {
   const r = useStore(readout);
+  const note = r?.sound && result?.notes ? (result.notes[r.sound.index] ?? null) : null;
+  const lang = result?.lang ?? "en";
 
   return (
     <section className="panel panel--inspector" aria-labelledby="inspector-title" aria-live="off">
@@ -42,12 +50,35 @@ export function AnatomyInspector({ readout, mode }: AnatomyInspectorProps) {
           <Fact label="Manner" value={r?.sound ? r.sound.info.manner : "—"} />
           <Fact label="Voicing" value={r?.sound ? (r.sound.info.manner === "silence" ? "—" : r.sound.info.voiced ? "voiced" : "voiceless") : "—"} />
           <Fact label="Nasal" value={r?.sound ? (r.sound.info.nasal ? "yes (velum lowered)" : "no") : "—"} />
-          <Fact label="Stress" value={r?.sound?.stress !== undefined ? STRESS[r.sound.stress] : "—"} />
+          {lang === "en" && <Fact label="Stress" value={r?.sound?.stress !== undefined ? STRESS[r.sound.stress] : "—"} />}
           <Fact label="Sound span" value={r?.sound ? `${formatTime(r.sound.t0)} – ${formatTime(r.sound.t1)} (${Math.round((r.sound.t1 - r.sound.t0) * 1000)} ms)` : "—"} />
           <Fact label="Time" value={r ? `${formatTime(r.time)} / ${formatTime(r.duration)}` : "—"} />
         </dl>
       )}
       {mode === "speech" && r?.sound && <p className="facts__gesture">{r.sound.info.gesture}</p>}
+
+      {mode === "speech" && lang !== "en" && note && (
+        <>
+          <h3 className="facts__title">{lang === "ko" ? "From the Hangul" : "From the IPA"}</h3>
+          <dl className="facts">
+            {note.syllable && (
+              <Fact label="Syllable" value={note.syllable.sounded !== note.syllable.written ? `${note.syllable.written} → [${note.syllable.sounded}]` : note.syllable.written} note="written → pronounced" />
+            )}
+            <Fact
+              label={lang === "ko" ? "Letter" : "Typed"}
+              value={note.grapheme || "(glide)"}
+              note={note.role === "aspiration" ? "this [h] is its aspiration" : note.role === "tense-release" ? "this [ʔ] makes it unaspirated" : undefined}
+            />
+            {note.laryngeal && <Fact label="Series" value={LARYNGEAL[note.laryngeal]} />}
+            <Fact
+              label="Sound"
+              value={note.substitute ? `/${note.target}/ → /${note.engine}/ ⚠` : `/${note.target}/`}
+              note={note.substitute ? `/${note.target}/ is not in this engine build: nearest it has` : undefined}
+            />
+            {note.rules && note.rules.length > 0 && <Fact label="Rules" value={[...new Set(note.rules)].map((id) => RULE_NAMES[id].ko).join(", ")} note="표준 발음법" />}
+          </dl>
+        </>
+      )}
 
       <h3 className="facts__title">Source</h3>
       <dl className="facts">

@@ -8,10 +8,12 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
-    "verify:engine": "node scripts/verify-engine.mjs",
+    "verify:engine": "node --import ./scripts/ts-resolve.mjs scripts/verify-engine.mjs",
     "verify:geometry": "node scripts/verify-geometry.mjs",
-    "verify:telemetry": "node scripts/verify-telemetry.mjs",
-    "verify": "npm run verify:engine && npm run verify:geometry && npm run verify:telemetry"
+    "verify:telemetry": "node --import ./scripts/ts-resolve.mjs scripts/verify-telemetry.mjs",
+    "verify": "npm run verify:engine && npm run verify:geometry && npm run verify:telemetry && npm run verify:korean && npm run verify:korean-engine",
+    "verify:korean": "node scripts/verify-korean.mjs",
+    "verify:korean-engine": "node --import ./scripts/ts-resolve.mjs scripts/verify-korean-engine.mjs"
   },
   "dependencies": {
     "chimera-kit": "^0.1.0",

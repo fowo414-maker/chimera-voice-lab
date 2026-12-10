@@ -14,6 +14,8 @@
  * the score's timing is honoured to the sample (verified: 2.138 s score → 2.138 s audio).
  */
 import { type BodySpec, createVoice, deliver, type Mood, type Score, type Voice } from "chimera-kit";
+import type { ScoreDraft } from "../lang/types";
+import { scoreFromDraft } from "./draftScore";
 
 export interface SynthRequest {
   body: BodySpec;
@@ -24,7 +26,8 @@ export interface SynthRequest {
 
 export type ToWorker =
   | { type: "open"; wasm: string; dictionary: string }
-  | { type: "synth"; id: number; text: string; request: SynthRequest }
+  /** `draft`: a score made by our Korean / IPA front end (pitch as a ratio); else `text` is English. */
+  | { type: "synth"; id: number; text: string; draft?: ScoreDraft; request: SynthRequest }
   | { type: "cancel"; id: number };
 
 export type FromWorker =
@@ -81,10 +84,10 @@ async function handle(data: ToWorker): Promise<void> {
     }
     return;
   }
-  if (data.type === "synth") await synth(data.id, data.text, data.request);
+  if (data.type === "synth") await synth(data.id, data.text, data.request, data.draft);
 }
 
-async function synth(id: number, text: string, request: SynthRequest): Promise<void> {
+async function synth(id: number, text: string, request: SynthRequest, draft?: ScoreDraft): Promise<void> {
   if (cancelled.delete(id)) {
     pending.delete(id);
     return;
@@ -92,7 +95,7 @@ async function synth(id: number, text: string, request: SynthRequest): Promise<v
   try {
     if (!voice) throw new Error("the engine is not loaded");
     const style = request.delivery ? deliver(request.delivery, request.intensity ?? 1) : undefined;
-    const score = voice.plan(text, { body: request.body, rate: request.rate, style });
+    const score = draft ? scoreFromDraft(voice, draft, request) : voice.plan(text, { body: request.body, rate: request.rate, style });
     post({ type: "score", id, score });
 
     let audio: Float32Array[] = [];

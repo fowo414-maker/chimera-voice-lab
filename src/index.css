@@ -1095,3 +1095,76 @@ input[type="range"]:disabled::-webkit-slider-runnable-track {
   border-color: var(--danger);
   color: var(--danger);
 }
+
+/* ---- Korean / IPA input: the front end's reading ---------------------------------------- */
+.timeline__sound--trill { box-shadow: inset 0 3px 0 #f0768b; }
+/* a stand-in for a sound this engine build lacks (tɕ → tʃ, ɕ → ʃ) */
+.timeline__sound.is-substitute {
+  border-style: dashed;
+  border-color: var(--warn);
+}
+.pron {
+  margin-top: 14px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  padding: 10px 12px;
+}
+.pron__title {
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+.pron__title small {
+  margin-left: 6px;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--text-faint);
+}
+.pron__words {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+.pron__word {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  padding: 3px 0;
+  border-bottom: 1px solid var(--line);
+}
+.pron__written { font-weight: 600; }
+.pron__sounded { color: var(--accent); }
+.pron__ipa {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  color: var(--text-dim);
+  overflow-wrap: anywhere;
+}
+.pron__warn { color: var(--warn); }
+.pron__rules { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.pron__rule {
+  font-size: 11px;
+  padding: 0 6px;
+  border: 1px solid var(--line-strong);
+  color: var(--text-dim);
+  cursor: help;
+}
+.pron__more,
+.pron__legend {
+  margin: 8px 0 0;
+  font-size: 11.5px;
+  color: var(--text-faint);
+}
+/* the input-language choice sits in the panel head: keep each label on one line */
+.panel__head .segmented__item {
+  white-space: nowrap;
+}

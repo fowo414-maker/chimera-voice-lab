@@ -9,6 +9,10 @@
 - `src/engine/anatomy/humanTract.ts` — a TypeScript port of CHIMERA's
   `crates/chimera/src/anatomy/human.rs` and `geom.rs` (chimera-kit v0.1.0). Copyright (c) 2026
   Jameson Hodge, MIT License (same license file).
+- `src/lang/korean/hangul.ts` — a TypeScript port of CHIMERA's Korean front end,
+  `crates/chimera/src/phonetics/korean.rs` (jamesondh/chimera-vocal-synth, commit `f462be2`), and
+  `scripts/verify-korean.mjs` carries test cases from its `crates/chimera/tests/syllables.rs`.
+  Copyright (c) 2026 Jameson Hodge, MIT License (same license file).
 
 ## chimera-kit package (npm dependency)
 

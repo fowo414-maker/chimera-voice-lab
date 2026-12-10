@@ -1,3 +1,4 @@
+import type { ScoreDraft } from "../lang/types";
 import type { Score } from "chimera-kit";
 // Vite turns these imports into URLs of files copied into the build.
 // Passing them explicitly makes asset loading independent of how the bundler moves modules.
@@ -27,6 +28,8 @@ export interface SynthesizeOptions {
   signal?: AbortSignal;
   /** Called after each batch with the seconds of audio computed so far. */
   onProgress?: (renderedSeconds: number) => void;
+  /** A score from our Korean / IPA front end; without it `text` is read as English by chimera-kit. */
+  draft?: ScoreDraft;
 }
 
 /** One rendering: the audio, the score it was rendered from, and the airway states along it. */
@@ -139,7 +142,7 @@ export class ChimeraEngine {
    * Renders `text` with `settings`: the audio, the score it was rendered from (phoneme timing)
    * and its airway states. `signal` cancels: the worker stops between batches.
    */
-  synthesize(text: string, settings: VoiceSettings, { signal, onProgress }: SynthesizeOptions = {}): Promise<SynthesisOutput> {
+  synthesize(text: string, settings: VoiceSettings, { signal, onProgress, draft }: SynthesizeOptions = {}): Promise<SynthesisOutput> {
     const worker = this.#worker;
     if (!worker || !this.ready) return Promise.reject(new EngineError("The engine is not loaded yet.", "load"));
     if (signal?.aborted) return Promise.reject(new DOMException("Synthesis cancelled.", "AbortError"));
@@ -155,7 +158,7 @@ export class ChimeraEngine {
         },
         { once: true },
       );
-      worker.postMessage({ type: "synth", id, text, request: toSynthRequest(settings) } satisfies ToWorker);
+      worker.postMessage({ type: "synth", id, text, draft, request: toSynthRequest(settings) } satisfies ToWorker);
     });
   }
 
