@@ -1,0 +1,63 @@
+import type { Mood, Score } from "chimera-kit";
+import type { TelemetryTrack } from "../engine/telemetry/telemetryTrack";
+
+/** The three calibrated bodies of CHIMERA's continuous voice space. */
+export type BodyPreset = "male" | "female" | "child";
+
+/**
+ * Physical fields of chimera-kit's `BodySpec` exposed by the lab.
+ * Voice source (glottis): breathiness, tension, brightness, fry, roughness.
+ * Anatomy (vocal tract): size, throat.
+ */
+export type PhysicalParam =
+  | "tension"
+  | "breathiness"
+  | "fry"
+  | "roughness"
+  | "brightness"
+  | "size"
+  | "throat";
+
+/**
+ * `null` means "use the body's own calibrated value": the field is not sent to the engine.
+ * The engine keeps the per-body defaults inside the WASM, so the UI cannot know them and
+ * does not invent one.
+ */
+export type PhysicalOverrides = Record<PhysicalParam, number | null>;
+
+/** Everything the user can set. Converted to engine options in `engine/voiceOptions.ts`. */
+export interface VoiceSettings {
+  body: BodyPreset;
+  /** Semitones relative to the body's own speaking pitch (BodySpec.pitch). */
+  pitch: number;
+  /** Speaking-rate multiplier (SpeakOptions.rate). */
+  rate: number;
+  /** A named delivery from chimera-kit's MOODS. */
+  mood: Mood;
+  /** How far to take the mood: 0 neutral, 1 as defined, 2 doubled. */
+  intensity: number;
+  physical: PhysicalOverrides;
+}
+
+export type EngineStatus = "loading" | "ready" | "error";
+
+export type SynthesisPhase = "idle" | "synthesizing" | "done" | "error";
+
+export type PlaybackState = "stopped" | "playing" | "paused";
+
+/** One finished rendering, with the inputs that produced it. */
+export interface SynthesisResult {
+  audio: Float32Array;
+  sampleRate: number;
+  durationSec: number;
+  /** Wall-clock time the engine took to compute the audio. */
+  renderMs: number;
+  text: string;
+  settings: VoiceSettings;
+  /** Identity of (text, engine options); equal keys produce identical audio. */
+  key: string;
+  /** The plan the audio was rendered from: sounds (IPA, exact t0/t1), words, pitch curve. */
+  score: Score;
+  /** The engine's airway states along the audio. */
+  telemetry: TelemetryTrack;
+}

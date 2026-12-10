@@ -1,0 +1,33 @@
+{
+  "name": "chimera-voice-lab",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "verify:engine": "node scripts/verify-engine.mjs",
+    "verify:geometry": "node scripts/verify-geometry.mjs",
+    "verify:telemetry": "node scripts/verify-telemetry.mjs",
+    "verify": "npm run verify:engine && npm run verify:geometry && npm run verify:telemetry"
+  },
+  "dependencies": {
+    "chimera-kit": "^0.1.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "typescript": "~5.8",
+    "vite": "^8.4.2"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/fowo414-maker/chimera-voice-lab.git"
+  }
+}
