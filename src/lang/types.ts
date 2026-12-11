@@ -13,8 +13,12 @@ export interface ScoreDraft {
   duration: number;
   sounds: Sound[];
   words: WordSpan[];
-  /** [seconds, ratio to the speaking pitch] */
+  /** [seconds, ratio to the speaking pitch]; with `absolute`, [seconds, Hz] */
   pitch: Curve;
+  /** A sung draft: the melody sets the pitch in Hz, and the speed setting doesn't apply. */
+  absolute?: boolean;
+  /** Vibrato depth in cents (a sung draft). */
+  vibrato?: Curve;
 }
 
 /** Where one engine sound came from, for the inspector and the pronunciation view. */

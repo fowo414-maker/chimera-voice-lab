@@ -24,6 +24,13 @@ npm run verify:engine  # load the real WASM engine in Node and check each settin
 > in IPA they are refused. No other TTS is used. Details, measurements and limits:
 > **[docs/KOREAN.md](docs/KOREAN.md)** (Korean).
 
+> **Pitch graph and singing.** Above the phoneme timeline, the pitch the voice was given is drawn
+> on a semitone scale with a handle per syllable: drag one up or down and the new version renders
+> and plays from that word. **Sing** mode sings lyrics on a melody you write (`C4 D4:0.5 E4:2`),
+> one note per syllable, in English (chimera-kit's own song planner), Korean or IPA (this lab's
+> song builder on the same front ends); there the handles are the notes. Both are measured in the
+> audio (`npm run verify:pitch-song`). Details and limits: **[docs/PITCH_AND_SINGING.md](docs/PITCH_AND_SINGING.md)** (Korean).
+
 ---
 
 ## Real-time vocal tract visualization
@@ -34,7 +41,8 @@ sliders and draggable handles (Manual Mode). How it works, what is engine data a
 estimate, and how it was verified: **[docs/VOCAL_TRACT.md](docs/VOCAL_TRACT.md)** (Korean).
 
 Checks: `npm run verify` (engine settings, geometry port vs. the engine, telemetry path, Korean
-rules vs. the original's tests, Korean/IPA against the real engine).
+rules vs. the original's tests, Korean/IPA against the real engine, pitch edits and sung notes
+measured in the audio).
 
 ## 1. Analysis of the source projects
 
@@ -176,6 +184,7 @@ chimera-kit finds its assets with `new URL("./chimera.wasm", import.meta.url)`. 
 ## 8. Known limitations
 
 - English is read by chimera-kit's planner; Korean and IPA by this lab's front ends, with the limits listed in [docs/KOREAN.md](docs/KOREAN.md) (substituted sounds, approximate tense stops, a textbook intonation model, no native-listener evaluation). Intelligibility is lower than commercial TTS, and the chimera-kit README says itself that "it is still hard to understand".
+- Pitch edits and sung notes follow the engine's vocal folds, which lag a pitch change by 30–55 ms: a very short syllable (fast speech) reaches only part of a big move, as listed in [docs/PITCH_AND_SINGING.md](docs/PITCH_AND_SINGING.md).
 - Rendering time is about 1/3 of the audio length (measured: 2.65 s of audio in about 0.87 s).
 - The emotion magnitudes are values chimera-kit set based on studies, not validated with listeners.
 

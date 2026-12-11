@@ -22,7 +22,7 @@ export const isEnginePhone = (ipa: string) => SET.has(ipa);
 
 /**
  * Sounds the original engine has and this build lacks, with the nearest sound this build has.
- * Korean needs four of them (ㅈ ㅊ ㅉ are [tɕ], ㅅ ㅆ before i/j are [ɕ]); the Korean front end
+ * Korean needs three of them (ㅈ ㅊ ㅉ are [tɕ], voiced ㅈ [dʑ], ㅅ ㅆ before i/j are [ɕ]); the Korean front end
  * uses the stand-in and marks every place it does. IPA input never substitutes: it reports them.
  */
 export const MISSING: Readonly<Record<string, { nearest: string; why: string }>> = {

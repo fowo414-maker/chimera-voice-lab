@@ -8,14 +8,16 @@
  *
  * Per request:
  *   1. voice.plan(text)    → Score: IPA sounds with exact t0/t1, words, pitch curve
+ *      (or a song, or a score from our Korean / IPA front end; then the pitch graph's edits)
  *   2. voice.stream(score) → audio chunks; after each chunk `airway(state)` gives the tube +
  *                            geometry state (a fresh copy: chimera-kit slices it out of wasm memory)
  * Rendering the planned score (not the text) makes the phoneme timeline exact by construction:
  * the score's timing is honoured to the sample (verified: 2.138 s score → 2.138 s audio).
  */
-import { type BodySpec, createVoice, deliver, type Mood, type Score, type Voice } from "chimera-kit";
+import { type BodySpec, createVoice, type Curve, type Mood, type Note, type Score, type Voice } from "chimera-kit";
 import type { ScoreDraft } from "../lang/types";
-import { scoreFromDraft } from "./draftScore";
+import type { PitchHandle } from "./pitchEdit";
+import { countSyllables, planInput } from "./planInput";
 
 export interface SynthRequest {
   body: BodySpec;
@@ -24,15 +26,29 @@ export interface SynthRequest {
   intensity?: number;
 }
 
+/** What to render. */
+export type SynthInput =
+  /** English, planned by chimera-kit; `edits`: semitones per syllable (pitch graph). */
+  | { kind: "text"; text: string; edits?: number[] }
+  /** Korean / IPA speech from our front end (pitch as a ratio to the voice's own). */
+  | { kind: "draft"; draft: ScoreDraft; edits?: number[] }
+  /** English lyrics on notes, planned by chimera-kit's song planner. */
+  | { kind: "song"; lyrics: string; notes: Note[]; bpm: number; vibrato: number }
+  /** Korean / IPA lyrics on notes, built by our song builder (pitch in Hz). */
+  | { kind: "sung"; draft: ScoreDraft; notes: Note[]; bpm: number };
+
 export type ToWorker =
   | { type: "open"; wasm: string; dictionary: string }
-  /** `draft`: a score made by our Korean / IPA front end (pitch as a ratio); else `text` is English. */
-  | { type: "synth"; id: number; text: string; draft?: ScoreDraft; request: SynthRequest }
-  | { type: "cancel"; id: number };
+  | { type: "synth"; id: number; input: SynthInput; request: SynthRequest }
+  | { type: "cancel"; id: number }
+  /** How many syllables chimera-kit's song planner finds in English lyrics. */
+  | { type: "syllables"; id: number; lyrics: string };
 
 export type FromWorker =
   | { type: "ready"; sampleRate: number }
-  | { type: "score"; id: number; score: Score }
+  /** The score to be rendered; `base`: its pitch before the graph's edits; `handles`: what can be moved. */
+  | { type: "score"; id: number; score: Score; base: Curve; handles: PitchHandle[] }
+  | { type: "syllables"; id: number; count?: number; error?: string }
   | {
       type: "batch";
       id: number;
@@ -84,19 +100,19 @@ async function handle(data: ToWorker): Promise<void> {
     }
     return;
   }
-  if (data.type === "synth") await synth(data.id, data.text, data.request, data.draft);
+  if (data.type === "synth") await synth(data.id, data.input, data.request);
+  if (data.type === "syllables") post({ type: "syllables", id: data.id, ...(voice ? countSyllables(voice, data.lyrics) : { error: "the engine is not loaded" }) });
 }
 
-async function synth(id: number, text: string, request: SynthRequest, draft?: ScoreDraft): Promise<void> {
+async function synth(id: number, input: SynthInput, request: SynthRequest): Promise<void> {
   if (cancelled.delete(id)) {
     pending.delete(id);
     return;
   }
   try {
     if (!voice) throw new Error("the engine is not loaded");
-    const style = request.delivery ? deliver(request.delivery, request.intensity ?? 1) : undefined;
-    const score = draft ? scoreFromDraft(voice, draft, request) : voice.plan(text, { body: request.body, rate: request.rate, style });
-    post({ type: "score", id, score });
+    const { score, base, handles } = planInput(voice, input, request);
+    post({ type: "score", id, score, base, handles });
 
     let audio: Float32Array[] = [];
     let frames: Float32Array[] = [];

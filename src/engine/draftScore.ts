@@ -55,7 +55,14 @@ const BREATH_TAIL = 0.056;
  */
 export function scoreFromDraft(voice: Voice, draft: ScoreDraft, options: DraftOptions): Score {
   const ref = reference(voice, options.body);
-  let score: Score = { duration: draft.duration, sounds: draft.sounds, words: draft.words, pitch: draft.pitch.map(([t, r]) => [t, r * ref.f0]) };
+  // a sung draft has its pitch in Hz already (the melody's), and its vibrato
+  let score: Score = {
+    duration: draft.duration,
+    sounds: draft.sounds,
+    words: draft.words,
+    pitch: draft.absolute ? draft.pitch : draft.pitch.map(([t, r]) => [t, r * ref.f0]),
+    ...(draft.vibrato ? { vibrato: draft.vibrato } : {}),
+  };
   if (options.delivery) {
     const last = [...draft.sounds].reverse().find((s) => s.sound !== "_");
     const stop = Math.min(draft.duration, (last?.t1 ?? 0) + BREATH_TAIL);
@@ -65,6 +72,7 @@ export function scoreFromDraft(voice: Voice, draft: ScoreDraft, options: DraftOp
       breath: [[0, 0], [0.01, 1], [stop, 1], [Math.min(draft.duration, stop + 0.01), 0]],
     };
   }
-  if (options.rate !== 1) score = rate(options.rate)(score);
+  // a song keeps its tempo: chimera-kit's songs ignore the speed setting too
+  if (options.rate !== 1 && !draft.absolute) score = rate(options.rate)(score);
   return options.delivery ? deliver(options.delivery, options.intensity ?? 1)(score) : score;
 }

@@ -26,3 +26,26 @@ export const EXAMPLES: Record<InputLanguage, { label: string; text: string }[]> 
     { label: "question", text: "ɑɹ ju ˈɹɛdi?" },
   ],
 };
+
+/**
+ * Songs to start from: lyrics with one syllable per note (~ holds the previous vowel onto the
+ * next note) and a melody in chimera-kit's notation (pitch:beats). Traditional tunes and lyrics
+ * written for this lab.
+ */
+export const SONG_EXAMPLES: Record<InputLanguage, { label: string; lyrics: string; melody: string; bpm: number }[]> = {
+  en: [
+    // "Twinkle, Twinkle, Little Star": traditional tune, Jane Taylor's words (1806)
+    { label: "Twinkle", lyrics: "twin-kle twin-kle lit-tle star", melody: "C4 C4 G4 G4 A4 A4 G4:2", bpm: 100 },
+    { label: "Scale", lyrics: "do re mi fa so la ti do", melody: "C4 D4 E4 F4 G4 A4 B4 C5:2", bpm: 110 },
+    { label: "Hold", lyrics: "hel-lo ~ my friend ~", melody: "E4 G4 A4 G4 E4 D4:2", bpm: 90 },
+  ],
+  ko: [
+    { label: "도레미", lyrics: "도 레 미 파 솔 라 시 도", melody: "C4 D4 E4 F4 G4 A4 B4 C5:2", bpm: 110 },
+    { label: "안녕", lyrics: "안녕하세요 ~ 반갑습니다", melody: "E4 G4 A4 G4 E4 D4:2 C4 D4 E4 G4 C4:2", bpm: 96 },
+    { label: "별", lyrics: "밤하늘에 별이 떠", melody: "C4 C4 G4 G4 A4 A4 G4:2", bpm: 100 },
+  ],
+  ipa: [
+    { label: "la la", lyrics: "la la la ˈlaɪ ~ lo", melody: "C4 E4 G4 A4 G4 E4:2", bpm: 100 },
+    { label: "vowels", lyrics: "a e i o u", melody: "G4 A4 B4 C5:0.5 D5:2", bpm: 90 },
+  ],
+};

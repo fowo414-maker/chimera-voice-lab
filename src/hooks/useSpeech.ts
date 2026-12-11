@@ -1,15 +1,14 @@
 import { useCallback, useRef, useState } from "react";
 import type { AudioPlayer } from "../engine/audioPlayer";
 import type { ChimeraEngine } from "../engine/chimeraEngine";
-import { renderKey } from "../engine/voiceOptions";
-import { alignNotes, type InputLanguage } from "../lang";
+import type { RenderRequest } from "../engine/renderInput";
+import { alignNotes } from "../lang";
 import type { SynthesisPhase, SynthesisResult, VoiceSettings } from "../types/voice";
-import { checkText } from "../utils/text";
 
 const isAbort = (error: unknown) => error instanceof DOMException && error.name === "AbortError";
 
 /**
- * Text → engine → audio buffer → player.
+ * Render request → engine → audio buffer → player.
  *
  * Only one synthesis runs at a time: a new request aborts the previous one, and playback is
  * stopped before new audio is loaded, so two utterances never overlap.
@@ -26,10 +25,9 @@ export function useSpeech(engine: ChimeraEngine | null, player: AudioPlayer) {
   const resultRef = useRef<SynthesisResult | null>(null);
 
   const synthesize = useCallback(
-    async (rawText: string, settings: VoiceSettings, lang: InputLanguage = "en"): Promise<SynthesisResult | null> => {
-      const check = checkText(rawText, lang);
-      if (check.error) {
-        setError(check.error);
+    async (request: RenderRequest, settings: VoiceSettings): Promise<SynthesisResult | null> => {
+      if (request.error || !request.input) {
+        setError(request.error ?? "Nothing to render.");
         setPhase("error");
         return null;
       }
@@ -39,7 +37,7 @@ export function useSpeech(engine: ChimeraEngine | null, player: AudioPlayer) {
         return null;
       }
 
-      const key = renderKey(check.text, settings, lang);
+      const { key, input } = request;
       // The same render is already running: wait for it instead of restarting it.
       if (pendingRef.current?.key === key) return pendingRef.current.promise;
 
@@ -47,7 +45,7 @@ export function useSpeech(engine: ChimeraEngine | null, player: AudioPlayer) {
       abortRef.current?.abort();
       abortRef.current = null;
       pendingRef.current = null;
-      // Deterministic engine: the same text and options give the same samples. Reuse them.
+      // Deterministic engine: the same input and options give the same samples. Reuse them.
       if (resultRef.current?.key === key) {
         player.load(resultRef.current.audio, resultRef.current.sampleRate);
         setError(null);
@@ -65,26 +63,30 @@ export function useSpeech(engine: ChimeraEngine | null, player: AudioPlayer) {
       const run = async (): Promise<SynthesisResult | null> => {
         try {
           const started = performance.now();
-          const { audio, sampleRate, score, telemetry } = await engine.synthesize(check.text, settings, {
-            signal: controller.signal,
-            onProgress: setProgress,
-            draft: check.prepared?.draft,
-          });
+          const out = await engine.synthesize(input, settings, { signal: controller.signal, onProgress: setProgress });
+          const prepared = request.prepared && input.kind !== "text" && input.kind !== "song" ? request.prepared : undefined;
+          const lang = input.kind === "text" || input.kind === "song" ? "en" : prepared!.lang;
           const next: SynthesisResult = {
-            audio,
-            sampleRate,
-            durationSec: audio.length / sampleRate,
+            audio: out.audio,
+            sampleRate: out.sampleRate,
+            durationSec: out.audio.length / out.sampleRate,
             renderMs: performance.now() - started,
-            text: check.text,
+            text: request.text,
             settings,
             key,
-            score,
-            telemetry,
+            score: out.score,
+            telemetry: out.telemetry,
             lang,
-            prepared: check.prepared,
-            notes: check.prepared ? alignNotes(score, check.prepared) : undefined,
+            prepared,
+            notes: prepared ? alignNotes(out.score, prepared) : undefined,
+            perf: input.kind === "song" || input.kind === "sung" ? "sing" : "speak",
+            basis: request.basis,
+            basePitch: out.basePitch,
+            handles: out.handles,
+            edits: input.kind === "text" || input.kind === "draft" ? (input.edits ?? []) : [],
+            melody: input.kind === "song" || input.kind === "sung" ? input.notes : undefined,
           };
-          player.load(audio, sampleRate);
+          player.load(out.audio, out.sampleRate);
           resultRef.current = next;
           setResult(next);
           setPhase("done");
@@ -108,14 +110,14 @@ export function useSpeech(engine: ChimeraEngine | null, player: AudioPlayer) {
     [engine, player],
   );
 
-  /** Synthesize (or reuse) and play from the start. Call from a click handler. */
+  /** Synthesize (or reuse) and play from `from` seconds. Call from a click handler. */
   const speak = useCallback(
-    async (text: string, settings: VoiceSettings, lang: InputLanguage = "en") => {
+    async (request: RenderRequest, settings: VoiceSettings, from = 0) => {
       player.unlock(); // must run before the first await: autoplay policy
-      const rendered = await synthesize(text, settings, lang);
+      const rendered = await synthesize(request, settings);
       if (!rendered) return;
       try {
-        await player.play(0);
+        await player.play(Math.max(0, Math.min(from, rendered.durationSec - 0.05)));
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err));
       }

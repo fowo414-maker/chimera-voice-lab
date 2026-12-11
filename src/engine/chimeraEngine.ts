@@ -1,11 +1,11 @@
-import type { ScoreDraft } from "../lang/types";
-import type { Score } from "chimera-kit";
+import type { Curve, Score } from "chimera-kit";
 // Vite turns these imports into URLs of files copied into the build.
 // Passing them explicitly makes asset loading independent of how the bundler moves modules.
 import wasmUrl from "chimera-kit/chimera.wasm?url";
 import dictionaryUrl from "chimera-kit/cmudict.txt.gz?url";
 import type { VoiceSettings } from "../types/voice";
-import type { FromWorker, ToWorker } from "./chimera.worker";
+import type { FromWorker, SynthInput, ToWorker } from "./chimera.worker";
+import type { PitchHandle } from "./pitchEdit";
 // `?worker` bundles our own worker script (and the chimera-kit code it imports) as its own file.
 import ChimeraWorker from "./chimera.worker?worker";
 import { TelemetryTrack } from "./telemetry/telemetryTrack";
@@ -28,8 +28,6 @@ export interface SynthesizeOptions {
   signal?: AbortSignal;
   /** Called after each batch with the seconds of audio computed so far. */
   onProgress?: (renderedSeconds: number) => void;
-  /** A score from our Korean / IPA front end; without it `text` is read as English by chimera-kit. */
-  draft?: ScoreDraft;
 }
 
 /** One rendering: the audio, the score it was rendered from, and the airway states along it. */
@@ -37,6 +35,10 @@ export interface SynthesisOutput {
   audio: Float32Array;
   sampleRate: number;
   score: Score;
+  /** The score's pitch before the pitch graph's edits. */
+  basePitch: Curve;
+  /** The syllables (speech) or notes (song) the pitch graph can move. */
+  handles: PitchHandle[];
   telemetry: TelemetryTrack;
 }
 
@@ -56,6 +58,8 @@ function readable(message: string): string {
 
 interface Job {
   score: Score | null;
+  base: Curve;
+  handles: PitchHandle[];
   audio: Float32Array[];
   samples: number;
   telemetry: TelemetryTrack;
@@ -77,6 +81,7 @@ export class ChimeraEngine {
   #disposed = false;
   #nextId = 1;
   #jobs = new Map<number, Job>();
+  #counts = new Map<number, { resolve: (count: number) => void; reject: (error: Error) => void }>();
   /** Rejects a load in progress (dispose during init settles it at once). */
   #abortInit: ((error: Error) => void) | null = null;
 
@@ -139,16 +144,16 @@ export class ChimeraEngine {
   }
 
   /**
-   * Renders `text` with `settings`: the audio, the score it was rendered from (phoneme timing)
+   * Renders `input` with `settings`: the audio, the score it was rendered from (phoneme timing)
    * and its airway states. `signal` cancels: the worker stops between batches.
    */
-  synthesize(text: string, settings: VoiceSettings, { signal, onProgress, draft }: SynthesizeOptions = {}): Promise<SynthesisOutput> {
+  synthesize(input: SynthInput, settings: VoiceSettings, { signal, onProgress }: SynthesizeOptions = {}): Promise<SynthesisOutput> {
     const worker = this.#worker;
     if (!worker || !this.ready) return Promise.reject(new EngineError("The engine is not loaded yet.", "load"));
     if (signal?.aborted) return Promise.reject(new DOMException("Synthesis cancelled.", "AbortError"));
     const id = this.#nextId++;
     return new Promise<SynthesisOutput>((resolve, reject) => {
-      this.#jobs.set(id, { score: null, audio: [], samples: 0, telemetry: new TelemetryTrack(this.#sampleRate), onProgress, resolve, reject });
+      this.#jobs.set(id, { score: null, base: [], handles: [], audio: [], samples: 0, telemetry: new TelemetryTrack(this.#sampleRate), onProgress, resolve, reject });
       signal?.addEventListener(
         "abort",
         () => {
@@ -158,7 +163,18 @@ export class ChimeraEngine {
         },
         { once: true },
       );
-      worker.postMessage({ type: "synth", id, text, draft, request: toSynthRequest(settings) } satisfies ToWorker);
+      worker.postMessage({ type: "synth", id, input, request: toSynthRequest(settings) } satisfies ToWorker);
+    });
+  }
+
+  /** How many syllables chimera-kit's song planner finds in English lyrics (one note each). */
+  countSyllables(lyrics: string): Promise<number> {
+    const worker = this.#worker;
+    if (!worker || !this.ready) return Promise.reject(new EngineError("The engine is not loaded yet.", "load"));
+    const id = this.#nextId++;
+    return new Promise<number>((resolve, reject) => {
+      this.#counts.set(id, { resolve, reject });
+      worker.postMessage({ type: "syllables", id, lyrics } satisfies ToWorker);
     });
   }
 
@@ -178,11 +194,20 @@ export class ChimeraEngine {
       this.#failAll(data.message);
       return;
     }
+    if (data.type === "syllables") {
+      const ask = this.#counts.get(data.id);
+      this.#counts.delete(data.id);
+      if (data.count !== undefined) ask?.resolve(data.count);
+      else ask?.reject(new EngineError(readable(data.error ?? "could not read the lyrics"), "synthesis"));
+      return;
+    }
     const job = this.#jobs.get(data.id!);
     if (!job) return; // cancelled: late messages are dropped
     switch (data.type) {
       case "score":
         job.score = data.score;
+        job.base = data.base;
+        job.handles = data.handles;
         break;
       case "batch":
         job.audio.push(data.audio);
@@ -203,7 +228,7 @@ export class ChimeraEngine {
           offset += part.length;
         }
         job.telemetry.finish();
-        job.resolve({ audio, sampleRate: this.#sampleRate, score: job.score, telemetry: job.telemetry });
+        job.resolve({ audio, sampleRate: this.#sampleRate, score: job.score, basePitch: job.base, handles: job.handles, telemetry: job.telemetry });
         break;
       }
       case "error":
@@ -216,5 +241,7 @@ export class ChimeraEngine {
   #failAll(message: string): void {
     for (const job of this.#jobs.values()) job.reject(new EngineError(readable(message), "synthesis"));
     this.#jobs.clear();
+    for (const ask of this.#counts.values()) ask.reject(new EngineError(readable(message), "synthesis"));
+    this.#counts.clear();
   }
 }

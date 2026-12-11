@@ -8,6 +8,7 @@ import { useAnimationFrame } from "../../hooks/useAnimationFrame";
 import type { PlaybackState } from "../../types/voice";
 import { formatTime } from "../../utils/format";
 import { Segmented } from "../controls/Segmented";
+import { PitchLane, type PitchLaneData } from "./PitchLane";
 
 interface PhonemeTimelineProps {
   score: Score | null;
@@ -16,6 +17,8 @@ interface PhonemeTimelineProps {
   player: AudioPlayer;
   playback: PlaybackState;
   onError: (message: string) => void;
+  /** The pitch graph over the sounds (absent: no audio yet). */
+  pitch?: PitchLaneData;
 }
 
 type Speed = "0.25" | "0.5" | "0.75" | "1";
@@ -34,7 +37,7 @@ const PX_PER_S = 260;
  * selection; Loop repeats the selection (the player's native loop, sample-accurate).
  * The playhead and the current-sound highlight are updated directly in the DOM each frame.
  */
-export function PhonemeTimeline({ score, notes, player, playback, onError }: PhonemeTimelineProps) {
+export function PhonemeTimeline({ score, notes, player, playback, onError, pitch }: PhonemeTimelineProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const headRef = useRef<HTMLDivElement>(null);
   const soundRefs = useRef<(HTMLButtonElement | null)[]>([]);
@@ -111,9 +114,25 @@ export function PhonemeTimeline({ score, notes, player, playback, onError }: Pho
     <section className="panel panel--timeline" aria-labelledby="timeline-title">
       <div className="panel__head">
         <h2 id="timeline-title" className="panel__title">
-          Phoneme timeline
+          Pitch &amp; phoneme timeline
         </h2>
         <div className="timeline__controls">
+          {pitch && (
+            <span className="timeline__label timeline__hint">
+              {!pitch.editable
+                ? pitch.perf === "sing"
+                  ? "Sing the current lyrics to edit their notes"
+                  : "Speak the current text to edit its pitch"
+                : pitch.perf === "sing"
+                  ? "Drag a note up or down"
+                  : "Drag a syllable up or down · double-click to undo"}
+            </span>
+          )}
+          {pitch && pitch.perf === "speak" && pitch.edits.length > 0 && (
+            <button type="button" className="chip" disabled={!pitch.editable} title="Back to the planned intonation" onClick={pitch.onReset}>
+              Reset pitch
+            </button>
+          )}
           <span className="timeline__label">Speed</span>
           <Segmented
             label="Playback speed"
@@ -140,7 +159,12 @@ export function PhonemeTimeline({ score, notes, player, playback, onError }: Pho
         <p className="timeline__empty">The sounds of the spoken sentence appear here, with their exact timing from the engine's plan.</p>
       ) : (
         <div className="timeline__scroll" ref={scrollRef}>
-          <div className="timeline__track" style={{ width }}>
+          <div className={`timeline__track${pitch ? " has-pitch" : ""}`} style={{ width }}>
+            {pitch && (
+              <div className="timeline__pitch">
+                <PitchLane data={pitch} pxPerS={PX_PER_S} width={width} />
+              </div>
+            )}
             <div className="timeline__words">
               {(score.words ?? []).map((w, i) => (
                 <button

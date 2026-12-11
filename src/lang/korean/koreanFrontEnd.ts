@@ -24,6 +24,7 @@ import { baseDuration, isEnginePhone, MISSING } from "../inventory";
 import type { Issue, Prepared, SoundNote, WordView } from "../types";
 import { type AppliedRule, isHangul, isModernJamo, type KoSegment, type KoSyllable, type RuleId, startsKoreanWord, wordSyllables } from "./hangul";
 import { readNumber } from "./numbers";
+import type { SungSound, SungUnit } from "../song";
 
 type Boundary = "none" | "comma" | "period" | "question" | "exclamation";
 
@@ -286,12 +287,25 @@ const ipaOf = (syls: KoSyllable[], engine: boolean) =>
     )
     .join(".");
 
-export function prepareKorean(text: string): Prepared {
+interface KoreanPlan {
+  words: Word[];
+  /** The engine sounds in order, with pauses ("_") at phrase marks and at both ends. */
+  planned: Planned[];
+  /** Syllable index → word index. */
+  sylWord: number[];
+  /** Syllable index → index into `planned` of its vowel. */
+  sylVowel: number[];
+  views: WordView[];
+  issues: Issue[];
+}
+
+/** Hangul → the engine sounds with their lengths, before timing and pitch (shared by speech and song). */
+function planKorean(text: string): KoreanPlan {
   const issues: Issue[] = [];
   const words = tokenize(text, issues);
   if (words.length === 0) {
     issues.unshift({ level: "error", message: "Nothing to pronounce: type Hangul (or numbers) in Korean mode." });
-    return { lang: "ko", draft: { duration: 0, sounds: [], words: [], pitch: [] }, notes: [], words: [], issues };
+    return { words, planned: [], sylWord: [], sylVowel: [], views: [], issues };
   }
 
   // ---- sounds and their lengths
@@ -334,6 +348,33 @@ export function prepareKorean(text: string): Prepared {
     if (PAUSE[word.end] && w < words.length - 1) planned.push({ sound: "_", dur: PAUSE[word.end], note: null, syl: -1 });
   });
   planned.push({ sound: "_", dur: 0.3, note: null, syl: -1 });
+
+  // ---- what the pronunciation view shows
+  const views: WordView[] = words.map((word) => {
+    const subs = new Set<string>();
+    for (const s of word.syllables) for (const seg of [...s.onset, s.nucleus, ...s.coda]) if (engineSound(seg.ipa).substitute) subs.add(`${seg.ipa}→${engineSound(seg.ipa).sound}`);
+    return {
+      written: word.text,
+      sounded: word.syllables.map((s) => s.sounded).join(""),
+      ipa: ipaOf(word.syllables, false),
+      engineIpa: ipaOf(word.syllables, true),
+      rules: word.rules.map((r) => ({ id: r.id, detail: r.detail })),
+      substitutes: [...subs],
+    };
+  });
+  const allSubs = new Set(views.flatMap((v) => v.substitutes));
+  if (allSubs.size) {
+    issues.push({
+      level: "warning",
+      message: `Not in this engine build, replaced by the nearest sound it has: ${[...allSubs].join(", ")} (marked ⚠).`,
+    });
+  }
+  return { words, planned, sylWord, sylVowel, views, issues };
+}
+
+export function prepareKorean(text: string): Prepared {
+  const { words, planned, sylWord, sylVowel, views, issues } = planKorean(text);
+  if (words.length === 0) return { lang: "ko", draft: { duration: 0, sounds: [], words: [], pitch: [] }, notes: [], words: [], issues };
 
   // ---- times
   const sounds: Sound[] = [];
@@ -396,27 +437,6 @@ export function prepareKorean(text: string): Prepared {
     pitch.push([duration, pitch[pitch.length - 1][1]]);
   }
 
-  // ---- what the pronunciation view shows
-  const views: WordView[] = words.map((word) => {
-    const subs = new Set<string>();
-    for (const s of word.syllables) for (const seg of [...s.onset, s.nucleus, ...s.coda]) if (engineSound(seg.ipa).substitute) subs.add(`${seg.ipa}→${engineSound(seg.ipa).sound}`);
-    return {
-      written: word.text,
-      sounded: word.syllables.map((s) => s.sounded).join(""),
-      ipa: ipaOf(word.syllables, false),
-      engineIpa: ipaOf(word.syllables, true),
-      rules: word.rules.map((r) => ({ id: r.id, detail: r.detail })),
-      substitutes: [...subs],
-    };
-  });
-  const allSubs = new Set(views.flatMap((v) => v.substitutes));
-  if (allSubs.size) {
-    issues.push({
-      level: "warning",
-      message: `Not in this engine build, replaced by the nearest sound it has: ${[...allSubs].join(", ")} (marked ⚠).`,
-    });
-  }
-
   return {
     lang: "ko",
     draft: { duration, sounds, words: spans, pitch },
@@ -424,4 +444,23 @@ export function prepareKorean(text: string): Prepared {
     words: views,
     issues,
   };
+}
+
+/**
+ * Hangul → one sung unit per syllable (its onset, vowel and coda as engine sounds), for the song
+ * builder. The same sound rules and engine sounds as speech; the timing is the melody's.
+ */
+export function koreanSyllables(text: string): { units: SungUnit[]; wordTexts: string[]; views: WordView[]; issues: Issue[] } {
+  const { words, planned, sylWord, sylVowel, views, issues } = planKorean(text);
+  const units: SungUnit[] = sylVowel.map((v, syl) => {
+    const toSung = (p: Planned): SungSound => ({ sound: p.sound, dur: p.dur, note: p.note });
+    const own = planned.map((p, i) => ({ p, i })).filter(({ p }) => p.syl === syl);
+    return {
+      onset: own.filter(({ i }) => i < v).map(({ p }) => toSung(p)),
+      vowel: toSung(planned[v]),
+      coda: own.filter(({ i }) => i > v).map(({ p }) => toSung(p)),
+      word: sylWord[syl],
+    };
+  });
+  return { units, wordTexts: words.map((w) => w.text), views, issues };
 }

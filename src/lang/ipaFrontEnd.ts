@@ -17,6 +17,7 @@
  */
 import type { Curve, Sound, WordSpan } from "chimera-kit";
 import { baseDuration, ENGINE_PHONES, isAffricate, isEnginePhone, isStop, isVowelPhone, MISSING } from "./inventory";
+import type { SungSound, SungUnit } from "./song";
 import type { Issue, Prepared, SoundNote, WordView } from "./types";
 
 const KNOWN = [...ENGINE_PHONES, ...Object.keys(MISSING)].sort((a, b) => [...b].length - [...a].length);
@@ -51,6 +52,8 @@ interface Word {
   text: string;
   phones: Phone[];
   end: End;
+  /** Phone indices a syllable dot was typed before ("kæt.s"). */
+  breakBefore: Set<number>;
 }
 
 function parse(text: string, issues: Issue[]): Word[] {
@@ -69,13 +72,15 @@ function parse(text: string, issues: Issue[]): Word[] {
     }
     const chars = [...token];
     const phones: Phone[] = [];
+    const breakBefore = new Set<number>();
     let stress: 0 | 1 | 2 = 0;
     let i = 0;
     while (i < chars.length) {
       const c = chars[i];
-      if (c === "ˈ") { stress = 1; i++; continue; }
-      if (c === "ˌ") { stress = 2; i++; continue; }
-      if (c === "." || c === "‿") { i++; continue; }
+      // a stress mark starts a syllable (ɪnˈstɹʌkt → ɪn.stɹʌkt), as a dot does
+      if (c === "ˈ") { stress = 1; if (phones.length) breakBefore.add(phones.length); i++; continue; }
+      if (c === "ˌ") { stress = 2; if (phones.length) breakBefore.add(phones.length); i++; continue; }
+      if (c === "." || c === "‿") { if (c === "." && phones.length) breakBefore.add(phones.length); i++; continue; }
       const last = phones[phones.length - 1];
       if (c === "ː" || c === "ʰ" || c === "˭" || c === "ʼ") {
         if (!last) stray.add(c); // a mark with no sound before it in the word
@@ -97,7 +102,7 @@ function parse(text: string, issues: Issue[]): Word[] {
       if (isVowelPhone(match)) stress = 0;
       i += [...match].length;
     }
-    if (phones.length) words.push({ text: raw.replace(/[.?!‖,;|]+$/, ""), phones, end });
+    if (phones.length) words.push({ text: raw.replace(/[.?!‖,;|]+$/, ""), phones, end, breakBefore });
     else if (end !== "none" && words.length) words[words.length - 1].end = end;
   }
   for (const m of missing) {
@@ -113,6 +118,73 @@ function parse(text: string, issues: Issue[]): Word[] {
     }
   }
   return words;
+}
+
+/** One typed sound → engine sounds: a marked stop gets its [h] or [ʔ] (as in Korean). */
+function realise(p: Phone, phraseFinalVowel: boolean): { sound: string; dur: number; note: SoundNote }[] {
+  const note: SoundNote = { grapheme: p.typed, target: p.ipa, engine: p.ipa };
+  let dur = baseDuration(p.ipa) * (p.long ? 1.7 : 1);
+  if (phraseFinalVowel) dur *= 1.6;
+  if (p.unaspirated && (isStop(p.ipa) || isAffricate(p.ipa))) {
+    return [
+      { sound: p.ipa, dur: dur + 0.025, note },
+      { sound: "ʔ", dur: 0.006, note: { ...note, engine: "ʔ", role: "tense-release" } },
+    ];
+  }
+  if (p.aspirated && (isStop(p.ipa) || isAffricate(p.ipa))) {
+    return [
+      { sound: p.ipa, dur, note },
+      { sound: "h", dur: 0.055, note: { ...note, engine: "h", role: "aspiration" } },
+    ];
+  }
+  return [{ sound: p.ipa, dur, note }];
+}
+
+/**
+ * IPA lyrics → one sung unit per vowel. Consonants between two vowels: the last goes with the
+ * next vowel, the rest close the one before, unless a syllable dot says where to split
+ * ("kæt.s", "ɑɹ.ju"). A word without a vowel joins the syllable before it (or the next one).
+ */
+export function ipaSyllables(text: string): { units: SungUnit[]; wordTexts: string[]; views: WordView[]; issues: Issue[] } {
+  const issues: Issue[] = [];
+  const words = parse(text, issues);
+  if (issues.some((i) => i.level === "error")) return { units: [], wordTexts: [], views: [], issues };
+  const units: SungUnit[] = [];
+  let pending: SungSound[] = []; // consonants waiting for a vowel
+  words.forEach((w, wi) => {
+    const sounds = w.phones.map((p) => realise(p, false));
+    const vowels = w.phones.map((p, k) => (isVowelPhone(p.ipa) ? k : -1)).filter((k) => k >= 0);
+    if (!vowels.length) {
+      const all = sounds.flat();
+      if (units.length) units[units.length - 1].coda.push(...all);
+      else pending.push(...all);
+      return;
+    }
+    vowels.forEach((v, n) => {
+      const prevV = n > 0 ? vowels[n - 1] : -1;
+      // consonants between the previous vowel and this one: where does this syllable start?
+      let start = prevV + 1;
+      if (n > 0) {
+        const dot = [...w.breakBefore].filter((b) => b > prevV && b <= v).sort((a, b) => a - b)[0];
+        start = dot ?? Math.max(prevV + 1, v - 1);
+        units[units.length - 1].coda.push(...sounds.slice(prevV + 1, start).flat());
+      }
+      const nextV = vowels[n + 1];
+      units.push({
+        onset: [...(n === 0 ? pending : []), ...sounds.slice(start, v).flat()],
+        vowel: sounds[v][0],
+        coda: nextV === undefined ? sounds.slice(v + 1).flat() : [],
+        word: wi,
+      });
+      if (n === 0) pending = [];
+    });
+  });
+  if (pending.length && units.length) units[units.length - 1].coda.push(...pending);
+  const views: WordView[] = words.map((w) => {
+    const ipa = w.phones.map((p) => p.ipa + (p.aspirated ? "ʰ" : "") + (p.unaspirated ? "˭" : "")).join("");
+    return { written: w.text, ipa, engineIpa: ipa, rules: [], substitutes: [] };
+  });
+  return { units, wordTexts: words.map((w) => w.text), views, issues };
 }
 
 export function prepareIpa(text: string): Prepared {
@@ -131,16 +203,8 @@ export function prepareIpa(text: string): Prepared {
     const lastVowel = w.phones.map((p) => isVowelPhone(p.ipa)).lastIndexOf(true);
     const phraseEnd = w.end !== "none" || wi === words.length - 1;
     w.phones.forEach((p, k) => {
-      const note: SoundNote = { grapheme: p.typed, target: p.ipa, engine: p.ipa };
-      let dur = baseDuration(p.ipa) * (p.long ? 1.7 : 1);
-      if (isVowelPhone(p.ipa) && k === lastVowel && phraseEnd) dur *= 1.6;
-      if (p.unaspirated && (isStop(p.ipa) || isAffricate(p.ipa))) {
-        planned.push({ sound: p.ipa, dur: dur + 0.025, note, word: wi });
-        planned.push({ sound: "ʔ", dur: 0.006, note: { ...note, engine: "ʔ", role: "tense-release" }, word: wi });
-      } else if (p.aspirated && (isStop(p.ipa) || isAffricate(p.ipa))) {
-        planned.push({ sound: p.ipa, dur, note, word: wi });
-        planned.push({ sound: "h", dur: 0.055, note: { ...note, engine: "h", role: "aspiration" }, word: wi });
-      } else planned.push({ sound: p.ipa, dur, note, word: wi, stress: p.stress });
+      const final = isVowelPhone(p.ipa) && k === lastVowel && phraseEnd;
+      for (const r of realise(p, final)) planned.push({ ...r, word: wi, ...(r.sound === p.ipa ? { stress: p.stress } : {}) });
     });
     if ((w.end === "pause" || w.end === "statement" || w.end === "question") && wi < words.length - 1) {
       planned.push({ sound: "_", dur: w.end === "pause" ? 0.22 : 0.4, note: null, word: -1 });

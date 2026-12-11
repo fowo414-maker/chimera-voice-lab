@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Footer } from "./components/Footer";
 import { Header } from "./components/Header";
 import { OutputPanel } from "./components/OutputPanel";
@@ -8,9 +8,10 @@ import { AnatomyInspector } from "./components/tract/AnatomyInspector";
 import { ArticulationControls } from "./components/tract/ArticulationControls";
 import { PhonemeTimeline } from "./components/tract/PhonemeTimeline";
 import { VocalTractVisualizer } from "./components/tract/VocalTractVisualizer";
-import { EXAMPLES } from "./data/examples";
+import { EXAMPLES, SONG_EXAMPLES } from "./data/examples";
 import type { InputLanguage } from "./lang";
-import { renderKey } from "./engine/voiceOptions";
+import { parseMelody, type SongSettings, transposeNotes } from "./lang/song";
+import { basisOf, buildRequest, type Performance } from "./engine/renderInput";
 import { useAudioPlayer } from "./hooks/useAudioPlayer";
 import { useChimera } from "./hooks/useChimera";
 import { useChimeraEngine } from "./hooks/useChimeraEngine";
@@ -18,13 +19,14 @@ import { useSpeech } from "./hooks/useSpeech";
 import { useVoiceSettings } from "./hooks/useVoiceSettings";
 import type { SynthesisResult } from "./types/voice";
 import { downloadFile } from "./utils/download";
-import { checkText } from "./utils/text";
 import { encodeWav } from "./utils/wav";
+
+const NO_EDITS: number[] = [];
 
 function wavFilename(result: SynthesisResult): string {
   const { body, mood } = result.settings;
   const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-  return `chimera-${body}-${mood}-${stamp}.wav`;
+  return `chimera-${result.perf === "sing" ? "sung-" : ""}${body}-${mood}-${stamp}.wav`;
 }
 
 /**
@@ -41,25 +43,104 @@ export default function App() {
   const { player, state: playback } = useAudioPlayer();
   const voice = useVoiceSettings();
   const speech = useSpeech(engine.engine, player);
-  // each input language keeps its own text, so switching back finds it again
+  // each input language keeps its own text (and lyrics, and melody), so switching back finds it again
   const [lang, setLang] = useState<InputLanguage>("en");
-  const [texts, setTexts] = useState<Record<InputLanguage, string>>({ en: EXAMPLES.en[0].text, ko: EXAMPLES.ko[0].text, ipa: EXAMPLES.ipa[0].text });
-  const text = texts[lang];
+  const [perf, setPerf] = useState<Performance>("speak");
+  const [texts, setTexts] = useState<Record<Performance, Record<InputLanguage, string>>>({
+    speak: { en: EXAMPLES.en[0].text, ko: EXAMPLES.ko[0].text, ipa: EXAMPLES.ipa[0].text },
+    sing: { en: SONG_EXAMPLES.en[0].lyrics, ko: SONG_EXAMPLES.ko[0].lyrics, ipa: SONG_EXAMPLES.ipa[0].lyrics },
+  });
+  const [songs, setSongs] = useState<Record<InputLanguage, SongSettings>>(() => ({
+    en: { melody: SONG_EXAMPLES.en[0].melody, bpm: SONG_EXAMPLES.en[0].bpm, vibrato: 30 },
+    ko: { melody: SONG_EXAMPLES.ko[0].melody, bpm: SONG_EXAMPLES.ko[0].bpm, vibrato: 30 },
+    ipa: { melody: SONG_EXAMPLES.ipa[0].melody, bpm: SONG_EXAMPLES.ipa[0].bpm, vibrato: 30 },
+  }));
+  // the pitch graph's edits belong to one text: another text (or language) starts unedited
+  // edits per text (basis), so going back to a text finds its edits again
+  const [edits, setEdits] = useState<Record<string, number[]>>({});
+  const [englishSyllables, setEnglishSyllables] = useState<number | null>(null);
+  const text = texts[perf][lang];
+  const song = songs[lang];
+  const basis = basisOf(perf, lang, text);
+  const currentEdits = perf === "speak" ? (edits[basis] ?? NO_EDITS) : NO_EDITS;
   const [downloading, setDownloading] = useState(false);
   const lab = useChimera(player, speech.result);
   const speechMode = lab.mode === "speech";
 
-  // Does the audio on screen still match the current text and settings?
-  const check = useMemo(() => checkText(text, lang), [text, lang]);
-  const isStale = speech.result !== null && speech.result.key !== renderKey(check.text, voice.settings, lang);
+  // English lyrics: chimera-kit's own syllable count (from its dictionary), asked of the worker
+  const countLyrics = perf === "sing" && lang === "en" && engine.status === "ready" ? text.trim() : null;
+  useEffect(() => {
+    setEnglishSyllables(null);
+    if (countLyrics === null || !countLyrics || !engine.engine) return;
+    let live = true;
+    const timer = setTimeout(() => {
+      engine.engine!.countSyllables(countLyrics).then(
+        (n) => live && setEnglishSyllables(n),
+        () => live && setEnglishSyllables(null),
+      );
+    }, 200);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [countLyrics, engine.engine]);
+
+  // What would be rendered now, and does the audio on screen still match it?
+  const request = useMemo(
+    () => buildRequest({ perf, lang, text, song, edits: currentEdits, englishSyllables }, voice.settings),
+    [perf, lang, text, song, currentEdits, englishSyllables, voice.settings],
+  );
+  const isStale = speech.result !== null && speech.result.key !== request.key;
+  // the graph edits the audio on screen only while it is of the same text; a song only while the
+  // audio is exactly the current lyrics, melody and tempo (a note's move is added to that note)
+  const result = speech.result;
+  const editable = result !== null && result.basis === basis && (perf === "speak" || result.key === request.key);
 
   const handleTextChange = (next: string) => {
-    setTexts((all) => ({ ...all, [lang]: next }));
+    setTexts((all) => ({ ...all, [perf]: { ...all[perf], [lang]: next } }));
     speech.clearError();
   };
   const handleLangChange = (next: InputLanguage) => {
     setLang(next);
     speech.clearError();
+  };
+  const handlePerfChange = (next: Performance) => {
+    setPerf(next);
+    speech.clearError();
+  };
+  const handleSongChange = (next: Partial<SongSettings>) => {
+    setSongs((all) => ({ ...all, [lang]: { ...all[lang], ...next } }));
+    speech.clearError();
+  };
+
+  /** Where to listen from after an edit: the start of the word with the moved syllable or note. */
+  const wordStart = (t: number) => {
+    const words = result?.score.words ?? [];
+    const w = words.find((x) => t >= x.t0 - 1e-6 && t <= x.t1 + 1e-6);
+    return Math.max(0, (w?.t0 ?? t) - 0.05);
+  };
+
+  /**
+   * The pitch graph let go of a handle. Speech: `values` are the edits (semitones per syllable).
+   * Song: `values` are semitone moves per note, written into the melody. Either way the new
+   * version is rendered and played from the word that changed.
+   */
+  const handlePitchCommit = (values: number[], index: number) => {
+    if (!result || !editable) return;
+    const from = wordStart(result.handles[index]?.t0 ?? 0);
+    if (perf === "speak") {
+      setEdits((all) => ({ ...all, [basis]: values }));
+      void speech.speak(buildRequest({ perf, lang, text, song, edits: values, englishSyllables }, voice.settings), voice.settings, from);
+      return;
+    }
+    // only the moved notes are rewritten in the melody text (bar lines and the rest stay as typed)
+    const nextSong = { ...song, melody: transposeNotes(song.melody, values) };
+    setSongs((all) => ({ ...all, [lang]: nextSong }));
+    void speech.speak(buildRequest({ perf, lang, text, song: nextSong, edits: [], englishSyllables }, voice.settings), voice.settings, from);
+  };
+  const handlePitchReset = () => {
+    setEdits((all) => ({ ...all, [basis]: [] }));
+    void speech.speak(buildRequest({ perf, lang, text, song, edits: [], englishSyllables }, voice.settings), voice.settings);
   };
 
   const handlePlayPause = () => {
@@ -85,7 +166,7 @@ export default function App() {
     setDownloading(true);
     try {
       // The file must match the current settings: re-render first if they changed.
-      const result = isStale || !speech.result ? await speech.synthesize(text, voice.settings, lang) : speech.result;
+      const result = isStale || !speech.result ? await speech.synthesize(request, voice.settings) : speech.result;
       if (result) downloadFile(encodeWav(result.audio, result.sampleRate), wavFilename(result), "audio/wav");
     } finally {
       setDownloading(false);
@@ -103,7 +184,12 @@ export default function App() {
                 text={text}
                 lang={lang}
                 onLangChange={handleLangChange}
-                check={check}
+                perf={perf}
+                onPerfChange={handlePerfChange}
+                song={song}
+                onSongChange={handleSongChange}
+                melodyValid={"notes" in parseMelody(song.melody)}
+                check={request}
                 onTextChange={handleTextChange}
                 engineStatus={engine.status}
                 engineError={engine.error}
@@ -114,7 +200,7 @@ export default function App() {
                 result={speech.result}
                 isStale={isStale}
                 error={speech.error}
-                onSpeak={() => void speech.speak(text, voice.settings, lang)}
+                onSpeak={() => void speech.speak(request, voice.settings)}
                 onCancel={speech.cancel}
                 onPlayPause={handlePlayPause}
                 onStop={() => player.stop()}
@@ -148,7 +234,27 @@ export default function App() {
 
         <div className="layout__bottom">
           {speechMode && (
-            <PhonemeTimeline score={speech.result?.score ?? null} notes={speech.result?.notes} player={player} playback={playback} onError={speech.reportError} />
+            <PhonemeTimeline
+              score={speech.result?.score ?? null}
+              notes={speech.result?.notes}
+              player={player}
+              playback={playback}
+              onError={speech.reportError}
+              pitch={
+                result
+                  ? {
+                      perf: result.perf,
+                      base: result.basePitch,
+                      actual: result.score.pitch,
+                      handles: result.handles,
+                      edits: result.edits,
+                      editable: editable && speech.phase !== "synthesizing",
+                      onCommit: handlePitchCommit,
+                      onReset: handlePitchReset,
+                    }
+                  : undefined
+              }
+            />
           )}
           <OutputPanel
             live={speechMode ? undefined : lab.manual.phonating}
@@ -156,7 +262,7 @@ export default function App() {
             player={player}
             playback={playback}
             isStale={isStale}
-            canDownload={engine.status === "ready" && speech.phase !== "synthesizing" && (speech.result !== null || !check.error)}
+            canDownload={engine.status === "ready" && speech.phase !== "synthesizing" && (speech.result !== null || !request.error)}
             downloading={downloading}
             onDownload={() => void handleDownload()}
           />

@@ -1,17 +1,24 @@
-import { EXAMPLES } from "../data/examples";
+import { EXAMPLES, SONG_EXAMPLES } from "../data/examples";
+import type { RenderRequest, Performance } from "../engine/renderInput";
 import type { InputLanguage } from "../lang";
 import { RULE_NAMES } from "../lang/korean/hangul";
+import { fitMelody, formatMelody, MAX_BPM, MIN_BPM, parseMelody, type SongSettings } from "../lang/song";
 import type { EngineStatus, PlaybackState, SynthesisPhase, SynthesisResult } from "../types/voice";
 import { formatTime } from "../utils/format";
-import { MAX_TEXT_LENGTH, type TextCheck } from "../utils/text";
+import { MAX_TEXT_LENGTH } from "../utils/text";
 import { Segmented } from "./controls/Segmented";
 
 interface TextPanelProps {
   text: string;
   lang: InputLanguage;
   onLangChange: (lang: InputLanguage) => void;
-  /** checkText(text, lang), computed once by the caller. */
-  check: TextCheck;
+  perf: Performance;
+  onPerfChange: (perf: Performance) => void;
+  song: SongSettings;
+  onSongChange: (song: Partial<SongSettings>) => void;
+  melodyValid: boolean;
+  /** What would be rendered now (buildRequest), computed once by the caller. */
+  check: RenderRequest;
   onTextChange: (text: string) => void;
   engineStatus: EngineStatus;
   engineError: string | null;
@@ -45,11 +52,12 @@ function describeStatus(p: TextPanelProps): { tone: Tone; text: string } {
       text: `Ready · ${formatTime(durationSec)} rendered in ${Math.round(renderMs)} ms (${speed.toFixed(1)}× real time)`,
     };
   }
-  return { tone: "neutral", text: "Engine ready. Type a sentence and press Speak." };
+  return { tone: "neutral", text: p.perf === "sing" ? "Engine ready. Type lyrics, write the melody and press Sing." : "Engine ready. Type a sentence and press Speak." };
 }
 
 export function TextPanel(props: TextPanelProps) {
-  const { text, lang, check, onTextChange, engineStatus, phase, playback, result, isStale } = props;
+  const { text, lang, perf, check, onTextChange, engineStatus, phase, playback, result, isStale } = props;
+  const singing = perf === "sing";
   const status = describeStatus(props);
   const synthesizing = phase === "synthesizing";
   const canSpeak = engineStatus === "ready" && !check.error;
@@ -59,7 +67,7 @@ export function TextPanel(props: TextPanelProps) {
     <section className="panel panel--input" aria-labelledby="input-title">
       <div className="panel__head">
         <h2 id="input-title" className="panel__title">
-          <span className="panel__index">01</span> Text
+          <span className="panel__index">01</span> {singing ? "Lyrics" : "Text"}
         </h2>
         <Segmented
           label="Input language"
@@ -73,6 +81,19 @@ export function TextPanel(props: TextPanelProps) {
         />
       </div>
 
+      <div className="perf-row">
+        <Segmented
+          label="Speak or sing"
+          value={perf}
+          onChange={props.onPerfChange}
+          options={[
+            { value: "speak", label: "Speak", hint: "Say the text, with the planned intonation (move it on the pitch graph)" },
+            { value: "sing", label: "Sing", hint: "Sing the lyrics on a melody, one note per syllable" },
+          ]}
+        />
+        <span className="perf-row__hint">{singing ? "one note per syllable · ~ holds the previous vowel" : "drag the pitch graph below the tract to reshape the intonation"}</span>
+      </div>
+
       <div className="field">
         <textarea
           className="textarea"
@@ -80,8 +101,8 @@ export function TextPanel(props: TextPanelProps) {
           maxLength={MAX_TEXT_LENGTH}
           rows={6}
           spellCheck={false}
-          placeholder={PLACEHOLDER[lang]}
-          aria-label="Text to synthesize"
+          placeholder={singing ? LYRICS_PLACEHOLDER[lang] : PLACEHOLDER[lang]}
+          aria-label={singing ? "Lyrics to sing" : "Text to synthesize"}
           aria-describedby="text-meta"
           onChange={(e) => onTextChange(e.target.value)}
           onKeyDown={(e) => {
@@ -93,17 +114,34 @@ export function TextPanel(props: TextPanelProps) {
           }}
         />
         <div id="text-meta" className="field__meta">
-          <span className={check.warning ? "text-warn" : ""}>{check.warning ?? "Ctrl + Enter to speak"}</span>
+          <span className={check.warning ? "text-warn" : ""}>{check.warning ?? (singing ? "Ctrl + Enter to sing" : "Ctrl + Enter to speak")}</span>
           <span className={length >= MAX_TEXT_LENGTH ? "text-warn" : ""}>
             {length} / {MAX_TEXT_LENGTH}
           </span>
         </div>
       </div>
 
+      {singing && <SongFields {...props} />}
+
       <div className="examples">
         <span className="examples__label">Examples</span>
         <div className="examples__list">
-          {EXAMPLES[lang].map((example) => (
+          {singing &&
+            SONG_EXAMPLES[lang].map((example) => (
+              <button
+                key={example.label}
+                type="button"
+                className="chip"
+                title={`${example.lyrics} · ${example.melody}`}
+                onClick={() => {
+                  onTextChange(example.lyrics);
+                  props.onSongChange({ melody: example.melody, bpm: example.bpm });
+                }}
+              >
+                {example.label}
+              </button>
+            ))}
+          {!singing && EXAMPLES[lang].map((example) => (
             <button
               key={example.label}
               type="button"
@@ -122,7 +160,7 @@ export function TextPanel(props: TextPanelProps) {
           <svg viewBox="0 0 16 16" aria-hidden="true">
             <path d="M2 6v4h3l4 3V3L5 6H2zm9.5-1.5a5 5 0 010 7M10 6.5a2.2 2.2 0 010 3" />
           </svg>
-          {result && !isStale && !synthesizing ? "Speak again" : "Speak"}
+          {singing ? (result && !isStale && !synthesizing ? "Sing again" : "Sing") : result && !isStale && !synthesizing ? "Speak again" : "Speak"}
         </button>
         {synthesizing ? (
           <button type="button" className="button" onClick={props.onCancel}>
@@ -141,6 +179,7 @@ export function TextPanel(props: TextPanelProps) {
       </div>
 
       {lang !== "en" && check.prepared && check.prepared.words.length > 0 && <Pronunciation check={check} lang={lang} />}
+      {singing && check.error && <p className="note note--warn">{check.error}</p>}
 
       {synthesizing && <div className="progress" aria-hidden="true" />}
 
@@ -154,7 +193,7 @@ export function TextPanel(props: TextPanelProps) {
         )}
       </div>
       {isStale && !synthesizing && (
-        <p className="note">Text or settings changed since the last render. Speak to hear the new version.</p>
+        <p className="note">{singing ? "Lyrics, melody or settings changed since the last render. Sing to hear the new version." : "Text or settings changed since the last render. Speak to hear the new version."}</p>
       )}
     </section>
   );
@@ -166,13 +205,78 @@ const PLACEHOLDER: Record<InputLanguage, string> = {
   ipa: "Type IPA, e.g. /həˈloʊ/ or an.njʌŋ.ha.se.jo — ˈ stress, ː long, ʰ aspirated, ˭ unaspirated",
 };
 
+const LYRICS_PLACEHOLDER: Record<InputLanguage, string> = {
+  en: "Lyrics, one note per syllable: twin-kle twin-kle lit-tle star (a hyphen splits a word, ~ holds)",
+  ko: "가사를 입력하세요: 한 음절에 한 음 (~ 는 앞 모음을 다음 음까지 끌기)",
+  ipa: "IPA lyrics, one vowel per note: la la ˈlaɪ ~ lo",
+};
+
+/**
+ * The melody the lyrics are sung on: notes as text (C4:1 D4:0.5, chimera-kit's notation), the
+ * tempo and the vibrato; and whether there is one note per syllable.
+ */
+function SongFields(props: TextPanelProps) {
+  const { song, onSongChange, check, melodyValid } = props;
+  const parsed = parseMelody(song.melody);
+  const notes = "notes" in parsed ? parsed.notes : null;
+  const syllables = check.syllables;
+  const mismatch = notes !== null && syllables !== null && syllables !== undefined && syllables > 0 && syllables !== notes.length;
+  return (
+    <div className="song">
+      <label className="song__melody">
+        <span className="song__label">Melody</span>
+        <input
+          className={`input${melodyValid ? "" : " is-invalid"}`}
+          value={song.melody}
+          spellCheck={false}
+          aria-label="Melody: notes with their lengths in beats, e.g. C4 D4:0.5 E4:2"
+          placeholder="C4 D4:0.5 E4:2  (note:beats)"
+          onChange={(e) => onSongChange({ melody: e.target.value })}
+        />
+      </label>
+      <div className="song__row">
+        <label className="song__num">
+          <span className="song__label">BPM</span>
+          <input
+            className="input"
+            type="number"
+            min={MIN_BPM}
+            max={MAX_BPM}
+            value={song.bpm}
+            onChange={(e) => onSongChange({ bpm: Number(e.target.value) })}
+          />
+        </label>
+        <label className="song__num">
+          <span className="song__label">Vibrato</span>
+          <input type="range" min={0} max={100} step={5} value={song.vibrato} aria-label="Vibrato depth in cents" onChange={(e) => onSongChange({ vibrato: Number(e.target.value) })} />
+          <span className="song__value">{song.vibrato} ¢</span>
+        </label>
+        <span className={`song__count${mismatch ? " text-warn" : ""}`} title="One note per syllable">
+          {syllables === null || syllables === undefined ? "counting syllables…" : `${syllables} syllable${syllables === 1 ? "" : "s"}`} · {notes ? `${notes.length} note${notes.length === 1 ? "" : "s"}` : "melody?"}
+        </span>
+        {mismatch && (
+          <button
+            type="button"
+            className="button button--small"
+            title="Drop extra notes, or repeat the last note for the syllables without one"
+            onClick={() => onSongChange({ melody: formatMelody(fitMelody(notes!, syllables!)) })}
+          >
+            Fit melody
+          </button>
+        )}
+      </div>
+      <p className="song__help">The notes set the pitch and BPM the timing, so the Pitch and Speed settings don&apos;t apply to singing; body, voice quality and mood do. Drag a note on the pitch graph to change it.</p>
+    </div>
+  );
+}
+
 const MAX_WORDS_SHOWN = 14;
 
 /**
  * How our front end reads the text, before anything is rendered: each word as written, as
  * pronounced (Korean), its IPA, the rules that changed it and the sounds this engine lacks (⚠).
  */
-function Pronunciation({ check, lang }: { check: TextCheck; lang: InputLanguage }) {
+function Pronunciation({ check, lang }: { check: RenderRequest; lang: InputLanguage }) {
   const words = check.prepared!.words;
   const shown = words.slice(0, MAX_WORDS_SHOWN);
   return (

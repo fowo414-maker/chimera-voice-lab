@@ -11,9 +11,10 @@
     "verify:engine": "node --import ./scripts/ts-resolve.mjs scripts/verify-engine.mjs",
     "verify:geometry": "node scripts/verify-geometry.mjs",
     "verify:telemetry": "node --import ./scripts/ts-resolve.mjs scripts/verify-telemetry.mjs",
-    "verify": "npm run verify:engine && npm run verify:geometry && npm run verify:telemetry && npm run verify:korean && npm run verify:korean-engine",
+    "verify": "npm run verify:engine && npm run verify:geometry && npm run verify:telemetry && npm run verify:korean && npm run verify:korean-engine && npm run verify:pitch-song",
     "verify:korean": "node --import ./scripts/ts-resolve.mjs scripts/verify-korean.mjs",
-    "verify:korean-engine": "node --import ./scripts/ts-resolve.mjs scripts/verify-korean-engine.mjs"
+    "verify:korean-engine": "node --import ./scripts/ts-resolve.mjs scripts/verify-korean-engine.mjs",
+    "verify:pitch-song": "node --import ./scripts/ts-resolve.mjs scripts/verify-pitch-song.mjs"
   },
   "dependencies": {
     "chimera-kit": "^0.1.0",
