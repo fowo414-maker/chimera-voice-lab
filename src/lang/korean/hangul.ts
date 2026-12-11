@@ -10,7 +10,7 @@
  * - each rule that fires is logged (`rules`), so the UI can show a student *why* 국물 is 궁물;
  * - an onset keeps its letter (ㅈ, ㅊ, ㅉ…) and its laryngeal class (lax / aspirated / tense)
  *   instead of the original's `aspirated` + `vot` fields: chimera-kit's engine has no such fields,
- *   so the class is realised later, from phones the engine has (`engineMap.ts`).
+ *   so the class is realised later, from phones the engine has (`koreanFrontEnd.ts`).
  */
 
 const BASE = 0xac00;
@@ -253,8 +253,8 @@ export interface KoSyllable {
  * apart by aspiration; between voiced sounds a lax stop is voiced.
  */
 function onsetSegment(o: string, voicedBefore: boolean, front: boolean, afterL: boolean): KoSegment {
-  const lax = (voiced: string, voiceless: string): KoSegment =>
-    voicedBefore ? { ipa: voiced, letter: o } : { ipa: voiceless, letter: o, laryngeal: "lax" };
+  // voiced between voiced sounds, but still the lax series (the engine sounds it as g d b dʒ)
+  const lax = (voiced: string, voiceless: string): KoSegment => ({ ipa: voicedBefore ? voiced : voiceless, letter: o, laryngeal: "lax" });
   const asp = (ipa: string): KoSegment => ({ ipa, letter: o, laryngeal: "aspirated" });
   const tense = (ipa: string): KoSegment => ({ ipa, letter: o, laryngeal: "tense" });
   switch (o) {
@@ -294,11 +294,15 @@ export interface KoWord {
   text: string;
   syllables: KoSyllable[];
   rules: AppliedRule[];
+  /** Letters that make no block (a stray jamo, or one modern Korean dropped): not read. */
+  dropped: string[];
 }
 
 /** One word of Hangul (a run of blocks) → its syllables, with the rules that applied. */
 export function wordSyllables(word: string): KoWord {
-  const blocks = [...compose(word)].filter(isHangul).map(decompose);
+  const composed = [...compose(word)];
+  const dropped = composed.filter((c) => !isHangul(c));
+  const blocks = composed.filter(isHangul).map(decompose);
   const rules: AppliedRule[] = [];
   for (let i = 1; i < blocks.length; i++) join(blocks[i - 1], blocks[i], i - 1, rules);
   const last = blocks[blocks.length - 1];
@@ -329,5 +333,5 @@ export function wordSyllables(word: string): KoWord {
       wordEnd: i === blocks.length - 1,
     };
   });
-  return { text: word, syllables, rules };
+  return { text: word, syllables, rules, dropped };
 }

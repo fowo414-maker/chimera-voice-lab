@@ -18,7 +18,10 @@ const STRESS = ["unstressed", "primary stress", "secondary stress"];
 /** Current sound, its articulation, and the engine's physical state, updated ~10× per second. */
 export function AnatomyInspector({ readout, mode, result }: AnatomyInspectorProps) {
   const r = useStore(readout);
-  const note = r?.sound && result?.notes ? (result.notes[r.sound.index] ?? null) : null;
+  // the note must belong to the sound shown: for one frame after new audio loads, the readout
+  // can still carry the previous score's sound index
+  const candidate = r?.sound && result?.notes ? (result.notes[r.sound.index] ?? null) : null;
+  const note = candidate && r?.sound && candidate.engine === r.sound.ipa ? candidate : null;
   const lang = result?.lang ?? "en";
 
   return (
@@ -50,7 +53,7 @@ export function AnatomyInspector({ readout, mode, result }: AnatomyInspectorProp
           <Fact label="Manner" value={r?.sound ? r.sound.info.manner : "—"} />
           <Fact label="Voicing" value={r?.sound ? (r.sound.info.manner === "silence" ? "—" : r.sound.info.voiced ? "voiced" : "voiceless") : "—"} />
           <Fact label="Nasal" value={r?.sound ? (r.sound.info.nasal ? "yes (velum lowered)" : "no") : "—"} />
-          {lang === "en" && <Fact label="Stress" value={r?.sound?.stress !== undefined ? STRESS[r.sound.stress] : "—"} />}
+          {lang !== "ko" && <Fact label="Stress" value={r?.sound?.stress !== undefined ? STRESS[r.sound.stress] : "—"} note={lang === "ipa" ? "as typed (ˈ ˌ): a pitch peak" : undefined} />}
           <Fact label="Sound span" value={r?.sound ? `${formatTime(r.sound.t0)} – ${formatTime(r.sound.t1)} (${Math.round((r.sound.t1 - r.sound.t0) * 1000)} ms)` : "—"} />
           <Fact label="Time" value={r ? `${formatTime(r.time)} / ${formatTime(r.duration)}` : "—"} />
         </dl>

@@ -11,9 +11,10 @@ export function prepare(lang: Exclude<InputLanguage, "en">, text: string): Prepa
 }
 
 /**
- * Lines the draft's notes up with the score the engine rendered. The speed and mood transforms
- * scale times and may lengthen or add silences, but keep every sound in order; so the sounds are
- * matched in order and a silence the transform added gets no note.
+ * Lines the draft's notes up with the score the engine rendered. chimera-kit's speed and mood
+ * transforms only move times (checked: deliver composes shift, range, gain, breathier, tenser,
+ * pauses and rate, none of which adds, drops or reorders a sound), so this is the identity in
+ * practice; matching the sounds in order keeps it right should a transform ever add a silence.
  */
 export function alignNotes(rendered: Score, prepared: Prepared): (SoundNote | null)[] {
   const draft = prepared.draft.sounds;

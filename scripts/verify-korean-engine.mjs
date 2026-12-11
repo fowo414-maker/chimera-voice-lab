@@ -104,6 +104,20 @@ const mood = Object.keys(MOODS).find((m) => m !== "neutral");
 const moody = korean("안녕하세요.", { delivery: mood, intensity: 1 });
 ok(JSON.stringify(moody.score.pitch) !== JSON.stringify(slow.score.pitch) || moody.score.duration !== slow.score.duration, `mood "${mood}" changes the Korean score`);
 
+// 5b. with a mood the body's tension and breathiness settings still apply (the draft gets the
+// curves the English planner writes); without a mood nothing is added
+const diff = (a, b) => { let m = 0; for (let i = 0; i < Math.min(a.length, b.length); i++) m = Math.max(m, Math.abs(a[i] - b[i])); return m; };
+const lax = { female: 0, child: 0, tension: 0.2, breathiness: 0.05 }, pressed = { female: 0, child: 0, tension: 0.9, breathiness: 0.6 };
+const moodRender = (body, delivery) => render(korean("안녕하세요.", { body, delivery, intensity: 1 }).score, body);
+const plainApart = diff(moodRender(lax), moodRender(pressed));
+const sadApart = diff(moodRender(lax, "sad"), moodRender(pressed, "sad"));
+ok(sadApart > 0.1 && sadApart > plainApart * 0.2, `mood "sad": tension/breathiness sliders still change the audio (max sample difference ${sadApart.toFixed(3)}; without a mood ${plainApart.toFixed(3)})`);
+const sadEn = voice.plan("Hello.", { body: pressed, style: (await import("chimera-kit")).deliver("sad", 1) }).tension;
+const sadKo = korean("안녕하세요.", { body: pressed, delivery: "sad", intensity: 1 }).score.tension;
+ok(JSON.stringify(sadKo?.[0]?.[1]) === JSON.stringify(sadEn?.[0]?.[1]), `mood tension starts from the body's, as in English (Korean ${sadKo?.[0]?.[1]}, English ${sadEn?.[0]?.[1]})`);
+const draftOnly = korean("안녕하세요.").score;
+ok(draftOnly.tension === undefined && draftOnly.breath === undefined, "without a mood the Korean score carries no tension/breath curves (renders as verified above)");
+
 // 6. the tract visualization gets airway states for Korean, as for English
 const frameCount = { n: 0, chunks: 0 };
 for (const _ of voice.stream(korean("국물이 정말 좋아요?").score, { body: "male", chunkSize: 512, airway: () => frameCount.n++ })) frameCount.chunks++;

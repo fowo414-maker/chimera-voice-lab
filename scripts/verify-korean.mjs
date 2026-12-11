@@ -1,9 +1,13 @@
+// Run: node --import ./scripts/ts-resolve.mjs scripts/verify-korean.mjs
 // Checks the TypeScript port of CHIMERA's Korean front end (src/lang/korean/hangul.ts) against the
 // original's own test cases (crates/chimera/tests/syllables.rs @ f462be2), in the original's notation:
 // ʰ45 lax (brief aspiration), ʰ90 aspirated, ˭ tense (unaspirated).
 import { wordSyllables } from "../src/lang/korean/hangul.ts";
+import { prepare } from "../src/lang/index.ts";
 
-const mark = (segs) => segs.map((s) => s.ipa + (s.laryngeal === "lax" ? "ʰ45" : s.laryngeal === "aspirated" ? "ʰ90" : s.laryngeal === "tense" ? "˭" : "")).join("");
+// (a lax stop voiced between voiced sounds keeps its series but, as in the original, no aspiration)
+const VOICED = new Set(["g", "d", "b", "dʑ"]);
+const mark = (segs) => segs.map((s) => s.ipa + (s.laryngeal === "lax" && !VOICED.has(s.ipa) ? "ʰ45" : s.laryngeal === "aspirated" ? "ʰ90" : s.laryngeal === "tense" ? "˭" : "")).join("");
 const sung = (text) => text.split(/\s+/).filter(Boolean).flatMap((w) => wordSyllables(w).syllables).map((s) => mark(s.onset) + s.nucleus.ipa + mark(s.coda)).join(".");
 
 const CASES = [
@@ -34,4 +38,30 @@ const g = wordSyllables("국물");
 const shown = g.syllables.map((s) => s.sounded).join("");
 if (shown !== "궁물" || !g.rules.some((r) => r.id === "nasalization")) { failed++; console.log(`FAIL  국물 shown as ${shown}`, g.rules); }
 console.log(failed ? `${failed} FAILED` : `PASS: ${CASES.length + 3} cases of the original Korean front end's tests`);
+
+// this lab's reader around the rules: numbers, signs, symbols, stray letters
+const READ = [
+  ["50% 할인", "50%[오십퍼센트] 할인[하린]"],
+  ["-5도", "-5도[마이너스오도]"],
+  ["₩1,000", "₩1,000[처눤]"],
+  ["１２", "12[시비]"],
+  [".5", ".5[영저모]"],
+  ["6월 10월 11월", "6월[유월] 10월[시월] 11월[시비뤌]"],
+  ["제2장", "제2장[제이장]"],
+  ["1,2,3", "1[일] 2[이] 3[삼]"],
+  ["2026년에.", "2026년에[이처니시븅녀네]"],
+  ["$20", "$20[이십딸러]"],
+];
+let readFailed = 0;
+for (const [text, expected] of READ) {
+  const got = prepare("ko", text).words.map((w) => `${w.written}[${w.sounded}]`).join(" ");
+  if (got !== expected) { readFailed++; console.log(`FAIL  ${text}: ${got}  (expected ${expected})`); }
+}
+const warns = (t) => prepare("ko", t).issues.map((i) => i.message).join(" ");
+if (!/skipped: #/.test(warns("#태그"))) { readFailed++; console.log("FAIL  # is reported as skipped"); }
+if (!/skipped: ᅡ ᄀ/.test(warns("가\u1161 \u1100"))) { readFailed++; console.log("FAIL  stray jamo are reported"); }
+if (!/Sino-Korean only: 3시/.test(warns("3시에 만나요"))) { readFailed++; console.log("FAIL  native counter warning"); }
+if (/Sino-Korean/.test(warns("2026년"))) { readFailed++; console.log("FAIL  no counter warning for 년"); }
+failed += readFailed;
+console.log(readFailed ? `${readFailed} reader cases FAILED` : `PASS: ${READ.length + 4} reader cases (numbers, signs, symbols, stray jamo)`);
 process.exit(failed ? 1 : 0);

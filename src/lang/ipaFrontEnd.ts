@@ -12,6 +12,8 @@
  *   . ‿    syllable boundary / linking: ignored
  *   space  word boundary;   , ; |  short pause;   . ? ! ‖ at a word's end: phrase end (fall, rise)
  * Brackets / [ ] are ignored. ɡ (script g) reads as g, ʧ ʤ ʦ ʣ as tʃ dʒ ts dz, tie bars are dropped.
+ * The longest sound wins: ts dz tʃ dʒ pf are affricates and aɪ aʊ ɔɪ eɪ oʊ diphthongs (one sound
+ * each); to say them as two sounds, put a syllable dot between (kæt.s, a.ɪ).
  */
 import type { Curve, Sound, WordSpan } from "chimera-kit";
 import { baseDuration, ENGINE_PHONES, isAffricate, isEnginePhone, isStop, isVowelPhone, MISSING } from "./inventory";
@@ -30,7 +32,8 @@ function normalize(text: string): string {
     .replace(/ʦ/g, "ts")
     .replace(/ʣ/g, "dz")
     .replace(/:/g, "ː")
-    .replace(/'/g, "ˈ");
+    .replace(/'/g, "ˈ")
+    .replace(/([,;|?!‖])(?=\S)/g, "$1 "); // "a,b" is two words with a pause, not an unknown ","
 }
 
 type End = "none" | "pause" | "statement" | "question";
@@ -53,6 +56,7 @@ interface Word {
 function parse(text: string, issues: Issue[]): Word[] {
   const words: Word[] = [];
   const unknown = new Set<string>();
+  const stray = new Set<string>();
   const missing = new Set<string>();
   for (const raw of normalize(text).split(/\s+/).filter(Boolean)) {
     // phrase marks at the end of a word
@@ -73,9 +77,14 @@ function parse(text: string, issues: Issue[]): Word[] {
       if (c === "ˌ") { stress = 2; i++; continue; }
       if (c === "." || c === "‿") { i++; continue; }
       const last = phones[phones.length - 1];
-      if (c === "ː") { if (last) last.long = true; i++; continue; }
-      if (c === "ʰ") { if (last) last.aspirated = true; i++; continue; }
-      if (c === "˭" || c === "ʼ") { if (last) last.unaspirated = true; i++; continue; }
+      if (c === "ː" || c === "ʰ" || c === "˭" || c === "ʼ") {
+        if (!last) stray.add(c); // a mark with no sound before it in the word
+        else if (c === "ː") last.long = true;
+        else if (c === "ʰ") last.aspirated = true;
+        else last.unaspirated = true;
+        i++;
+        continue;
+      }
       const rest = chars.slice(i).join("");
       const match = KNOWN.find((k) => rest.startsWith(k));
       if (!match) {
@@ -95,6 +104,7 @@ function parse(text: string, issues: Issue[]): Word[] {
     const s = MISSING[m];
     issues.push({ level: "error", message: `[${m}] is not in this engine build. Nearest it has: [${s.nearest}] (${s.why}). Type [${s.nearest}] to use it.` });
   }
+  if (stray.size) issues.push({ level: "warning", message: `Ignored: ${[...stray].join(" ")} at the start of a word (it marks the sound before it).` });
   if (unknown.size) issues.push({ level: "error", message: `Not an IPA sound this engine knows: ${[...unknown].map((u) => `"${u}"`).join(" ")}` });
   for (const w of words) {
     for (const p of w.phones) {

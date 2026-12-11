@@ -7,7 +7,7 @@
  *
  * Every Korean sound is one the engine plans itself, except two things this build of the engine
  * cannot be told directly; both are realised from sounds it has, and both are marked:
- * - Four sounds it lacks: ㅈ ㅊ ㅉ [tɕ] → [tʃ], ㅈ voiced [dʑ] → [dʒ], ㅅ ㅆ before i/j [ɕ] → [ʃ].
+ * - Three sounds it lacks: ㅈ ㅊ ㅉ [tɕ] → [tʃ], ㅈ voiced [dʑ] → [dʒ], ㅅ ㅆ before i/j [ɕ] → [ʃ].
  * - Aspiration cannot be set per sound (the engine aspirates by English's rule), so the three
  *   stop series are built from sounds (measured voice onset times, scripts/verify-korean-engine.mjs):
  *     lax ㄱ ㄷ ㅂ ㅈ   the engine's own stop              ≈ 70 ms  (Seoul: about 50–90)
@@ -42,15 +42,31 @@ const PUNCT: Record<string, Boundary> = {
   "!": "exclamation", "！": "exclamation",
 };
 
+/** Marks that are part of how a text is written, not something to say: dropped quietly. */
+const SILENT = new Set([..."\"'“”‘’«»()[]{}「」『』《》〈〉<>-–—/\\·~_*"]);
+/** Signs read with a number. */
+const AFTER_NUMBER: Record<string, string> = { "%": "퍼센트", "％": "퍼센트", "°": "도" };
+const CURRENCY: Record<string, string> = { "₩": "원", "￦": "원", $: "달러", "€": "유로", "¥": "엔", "£": "파운드" };
+/**
+ * Counters read with native numbers (세 시, 두 개, 다섯 명, 스무 살): this reader only has the
+ * Sino-Korean reading, so it says so when one follows a number.
+ */
+const NATIVE_COUNTERS = ["시간", "시", "개", "명", "살", "마리", "번째", "권", "잔", "병", "그릇"];
+
+/** Full-width digits and signs (１２％) read as their ASCII forms. */
+const halfWidth = (text: string) => text.replace(/[！-～]/g, (c) => (/[０-９％＄．，－]/.test(c) ? String.fromCharCode(c.charCodeAt(0) - 0xfee0) : c));
+
 /** Text → words with the boundary after each; what isn't Korean is reported and skipped. */
 function tokenize(text: string, issues: Issue[]): Word[] {
   const words: Word[] = [];
   const skipped = new Set<string>();
-  const src = text.normalize("NFC");
+  const native = new Set<string>();
+  const chars = [...halfWidth(text.normalize("NFC"))];
   let i = 0;
-  const chars = [...src];
-  const push = (word: string, shown = word) => {
-    const w = wordSyllables(word);
+  const digit = (k: number) => k < chars.length && /\d/.test(chars[k]);
+  const push = (spoken: string, shown: string) => {
+    const w = wordSyllables(spoken);
+    for (const d of w.dropped) skipped.add(d);
     if (w.syllables.length) words.push({ text: shown, syllables: w.syllables, rules: w.rules, end: "none" });
   };
   const hangulRun = () => {
@@ -58,30 +74,79 @@ function tokenize(text: string, issues: Issue[]): Word[] {
     while (i < chars.length && (isHangul(chars[i]) || isModernJamo(chars[i]))) w += chars[i++];
     return w;
   };
+  /** Does a number start at i? (digits, or a sign / currency / decimal point right before one) */
+  const numberStarts = (k: number) =>
+    digit(k) ||
+    ((chars[k] === "-" || chars[k] === "." || CURRENCY[chars[k]] !== undefined) && digit(k + 1) && (k === 0 || !/[\d\p{L}]/u.test(chars[k - 1])));
+  /**
+   * A number at i → the Hangul to say for it (or several pieces when it doesn't read as one
+   * number, e.g. 1,2,3) and its written form.
+   */
+  const numberAt = (): { pieces: string[]; shown: string; piecesShown: string[] } => {
+    let shown = "";
+    let prefix = "";
+    let currency = "";
+    if (chars[i] === "-") { prefix = "마이너스"; shown += chars[i++]; }
+    if (CURRENCY[chars[i]] !== undefined) { currency = CURRENCY[chars[i]]; shown += chars[i++]; }
+    let n = "";
+    while (i < chars.length && /[\d.,]/.test(chars[i])) n += chars[i++];
+    const trail = /[.,]+$/.exec(n)?.[0] ?? ""; // "3." ends a sentence: give the mark back
+    if (trail) {
+      n = n.slice(0, -trail.length);
+      i -= trail.length;
+    }
+    const before = shown; // the sign / currency written before the digits
+    shown += n;
+    let pieces: string[];
+    let piecesShown: string[];
+    const read = readNumber(n.startsWith(".") ? "0" + n : n);
+    if (read) {
+      pieces = [read.replace(/ /g, "")];
+      piecesShown = [n];
+    } else {
+      piecesShown = n.split(/[.,]/).filter(Boolean); // 1,2,3 → 일 이 삼
+      pieces = piecesShown.map((p) => readNumber(p) ?? "");
+    }
+    const last = pieces.length - 1;
+    // months: 6월 and 10월 drop their final consonant (유월, 시월)
+    if (chars[i] === "월" && (n === "6" || n === "10")) pieces[last] = n === "6" ? "유" : "시";
+    const after = AFTER_NUMBER[chars[i]];
+    if (after) { pieces[last] += after; shown += chars[i++]; }
+    if (currency) pieces[last] += currency;
+    if (prefix) pieces[0] = prefix + pieces[0];
+    const rest = chars.slice(i, i + 2).join("");
+    const counter = NATIVE_COUNTERS.find((c) => rest.startsWith(c));
+    if (counter && !after) native.add(`${shown}${counter}`);
+    piecesShown[0] = before + piecesShown[0];
+    piecesShown[piecesShown.length - 1] += shown.slice(before.length + n.length); // % or °
+    return { pieces, shown, piecesShown };
+  };
   while (i < chars.length) {
     const c = chars[i];
-    if (startsKoreanWord(c)) {
-      push(hangulRun());
-      continue;
-    }
-    if (/\d/.test(c)) {
-      let n = "";
-      while (i < chars.length && /[\d.,]/.test(chars[i])) n += chars[i++];
-      const trail = /[.,]+$/.exec(n)?.[0] ?? ""; // "3." ends a sentence
-      if (trail) {
-        n = n.slice(0, -trail.length);
-        i -= trail.length;
+    if (startsKoreanWord(c) || numberStarts(i)) {
+      // one word: Hangul and numbers written together (제2장, 2026년에, 3.5배)
+      let spoken = "";
+      let shown = "";
+      while (i < chars.length) {
+        if (startsKoreanWord(chars[i])) {
+          const run = hangulRun();
+          spoken += run;
+          shown += run;
+        } else if (numberStarts(i) && !(chars[i] === "." && spoken)) {
+          const { pieces, shown: s, piecesShown } = numberAt();
+          if (pieces.length > 1) {
+            // not one number: its pieces are words of their own
+            push(spoken + pieces[0], shown + piecesShown[0]);
+            for (let k = 1; k < pieces.length - 1; k++) push(pieces[k], piecesShown[k]);
+            spoken = pieces[pieces.length - 1];
+            shown = piecesShown[piecesShown.length - 1];
+          } else {
+            spoken += pieces[0];
+            shown += s;
+          }
+        } else break;
       }
-      const read = readNumber(n);
-      if (!read) {
-        skipped.add(n);
-        continue;
-      }
-      // a number and the Hangul written onto it are one word: 2026년에 → 이천이십육년에
-      const parts = read.split(" ");
-      const tail = i < chars.length && startsKoreanWord(chars[i]) ? hangulRun() : "";
-      parts.slice(0, -1).forEach((part) => push(part));
-      push(parts[parts.length - 1] + tail, parts.length === 1 ? n + tail : parts[parts.length - 1] + tail);
+      push(spoken, shown || spoken);
       continue;
     }
     const b = PUNCT[c];
@@ -98,12 +163,19 @@ function tokenize(text: string, issues: Issue[]): Word[] {
       skipped.add(w);
       continue;
     }
+    if (!/\s/.test(c) && !SILENT.has(c)) skipped.add(c); // a symbol with no reading: say so
     i++;
   }
   if (skipped.size) {
     issues.push({
       level: "warning",
-      message: `Not read in Korean mode, skipped: ${[...skipped].slice(0, 12).join(" ")}${skipped.size > 12 ? " …" : ""} (Korean mode reads Hangul and numbers; use English mode for English).`,
+      message: `Not read in Korean mode, skipped: ${[...skipped].slice(0, 12).join(" ")}${skipped.size > 12 ? " …" : ""} (Korean mode reads Hangul, numbers and % ° ₩ $; use English mode for English).`,
+    });
+  }
+  if (native.size) {
+    issues.push({
+      level: "warning",
+      message: `Numbers are read in Sino-Korean only: ${[...native].slice(0, 6).join(", ")} is said with 일 이 삼…, not 한 두 세… — write the number in Hangul (세 시) for the native reading.`,
     });
   }
   return words;
@@ -116,7 +188,6 @@ interface Planned {
   note: SoundNote | null;
   /** Index into the syllable list of the whole text (-1 for silence). */
   syl: number;
-  vowel?: boolean;
 }
 
 /** Korean sound (target IPA) → the engine's sound, and whether it is a stand-in. */
@@ -232,7 +303,6 @@ export function prepareKorean(text: string): Prepared {
         dur: baseDuration(v.sound) * (lastInWord ? (phraseEnd ? PHRASE_FINAL : AP_FINAL) : 1),
         note: { ...base, grapheme: syl.nucleus.letter, target: syl.nucleus.ipa, engine: v.sound },
         syl: sylIndex,
-        vowel: true,
       });
       for (const seg of syl.coda) {
         const c = engineSound(seg.ipa);
@@ -250,7 +320,9 @@ export function prepareKorean(text: string): Prepared {
   const sounds: Sound[] = [];
   let t = 0;
   for (const p of planned) {
-    sounds.push(p.sound === "_" ? { sound: "_", t0: t, t1: t + p.dur } : { sound: p.sound, t0: t, t1: t + p.dur, ...(p.vowel ? { stress: 1 as const } : {}) });
+    // no `stress`: Korean has no lexical stress, and the engine renders a score the same with or
+    // without it (measured: identical samples); prominence is in the pitch curve
+    sounds.push({ sound: p.sound, t0: t, t1: t + p.dur });
     t += p.dur;
   }
   const duration = t;
@@ -263,6 +335,7 @@ export function prepareKorean(text: string): Prepared {
   const pitch: Curve = [];
   const at = (time: number, ratio: number) => {
     const last = pitch[pitch.length - 1];
+    if (last && time < last[0] - 1e-4) return; // never move a target back in time
     if (last && time <= last[0] + 1e-4) last[1] = ratio; // same instant: the later target wins
     else pitch.push([time, ratio]);
   };

@@ -178,7 +178,7 @@ function Pronunciation({ check, lang }: { check: TextCheck; lang: InputLanguage 
   return (
     <details className="pron" open>
       <summary className="pron__title">
-        {lang === "ko" ? "Pronunciation (G2P)" : "Sounds"} <small>what the engine will be asked to say</small>
+        {lang === "ko" ? "Pronunciation (G2P)" : "Sounds"} <small>{lang === "ko" ? "how the text will be pronounced, in the engine's sounds" : "the sounds the engine will be asked to say"}</small>
       </summary>
       <ol className="pron__words">
         {shown.map((w, i) => (
@@ -203,8 +203,9 @@ function Pronunciation({ check, lang }: { check: TextCheck; lang: InputLanguage 
       {words.length > shown.length && <p className="pron__more">+ {words.length - shown.length} more words</p>}
       {lang === "ko" && (
         <p className="pron__legend">
-          kʰ aspirated (+ [h]) · k͈ tense (+ a brief [ʔ]): this engine can&apos;t set aspiration per sound · ⚠ a sound this
-          engine build lacks, replaced by the nearest it has (tɕ→tʃ, ɕ→ʃ)
+          kʰ aspirated (+ [h]) · k͈ tense (+ a brief [ʔ]): this engine can&apos;t set aspiration per sound · k.k͈ a coda
+          stop before the same stop is one long closure · ⚠ a sound this engine build lacks, replaced by the nearest it has
+          (tɕ→tʃ, dʑ→dʒ, ɕ→ʃ)
         </p>
       )}
     </details>
