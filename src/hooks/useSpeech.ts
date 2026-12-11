@@ -83,8 +83,8 @@ export function useSpeech(engine: ChimeraEngine | null, player: AudioPlayer) {
             basis: request.basis,
             basePitch: out.basePitch,
             handles: out.handles,
-            edits: input.kind === "text" || input.kind === "draft" ? (input.edits ?? []) : [],
-            melody: input.kind === "song" || input.kind === "sung" ? input.notes : undefined,
+            edits: input.kind === "text" || input.kind === "draft" ? (input.edits ?? {}) : {},
+            melody: input.kind === "song" || input.kind === "sung" ? input.tune.notes : undefined,
           };
           player.load(out.audio, out.sampleRate);
           resultRef.current = next;
@@ -110,17 +110,18 @@ export function useSpeech(engine: ChimeraEngine | null, player: AudioPlayer) {
     [engine, player],
   );
 
-  /** Synthesize (or reuse) and play from `from` seconds. Call from a click handler. */
+  /** Synthesize (or reuse) and play from `from` seconds; the result, or null if none was rendered. Call from a click handler. */
   const speak = useCallback(
     async (request: RenderRequest, settings: VoiceSettings, from = 0) => {
       player.unlock(); // must run before the first await: autoplay policy
       const rendered = await synthesize(request, settings);
-      if (!rendered) return;
+      if (!rendered) return null;
       try {
         await player.play(Math.max(0, Math.min(from, rendered.durationSec - 0.05)));
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err));
       }
+      return rendered;
     },
     [player, synthesize],
   );

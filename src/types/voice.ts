@@ -1,5 +1,5 @@
 import type { Curve, Mood, Note, Score } from "chimera-kit";
-import type { PitchHandle } from "../engine/pitchEdit";
+import type { PitchHandle, SpeechEdits } from "../engine/pitchEdit";
 import type { Performance } from "../engine/renderInput";
 import type { TelemetryTrack } from "../engine/telemetry/telemetryTrack";
 import type { InputLanguage, Prepared, SoundNote } from "../lang";
@@ -77,8 +77,8 @@ export interface SynthesisResult {
   basePitch: Curve;
   /** What the pitch graph can move: one per syllable (speech) or per note (song). */
   handles: PitchHandle[];
-  /** Speech: the edits rendered (semitones per syllable). */
-  edits: number[];
+  /** Speech: the pitch graph's changes rendered (pitch, lengths, pauses). */
+  edits: SpeechEdits;
   /** Singing: the notes sung. */
   melody?: Note[];
 }

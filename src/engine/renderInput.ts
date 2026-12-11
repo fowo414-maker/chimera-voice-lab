@@ -4,6 +4,7 @@ import { MAX_BPM, MIN_BPM, parseMelody, prepareSong, type SongSettings } from ".
 import type { VoiceSettings } from "../types/voice";
 import { checkText, MAX_TEXT_LENGTH } from "../utils/text";
 import type { SynthInput } from "./chimera.worker";
+import type { SpeechEdits } from "./pitchEdit";
 import { renderKey, toBodySpec, toRenderOptions } from "./voiceOptions";
 
 /** Speak the text, or sing it on a melody. */
@@ -15,8 +16,8 @@ export interface InputState {
   lang: InputLanguage;
   text: string;
   song: SongSettings;
-  /** Speech: semitones per syllable from the pitch graph (empty: as planned). */
-  edits: number[];
+  /** Speech: the pitch graph's changes (pitch, lengths, pauses) to this text. */
+  edits: SpeechEdits;
   /** English lyrics: chimera-kit's syllable count, once known (null: being counted, or unknown). */
   englishSyllables: number | null;
 }
@@ -43,11 +44,18 @@ export const basisOf = (perf: Performance, lang: InputLanguage, text: string) =>
 
 const round = (x: number) => Math.round(x * 100) / 100;
 
-/** The edits that change anything (none: an empty list, so a plain render keeps its key). */
-export function activeEdits(edits: readonly number[]): number[] {
-  const out = edits.map((e) => round(e || 0));
-  while (out.length && out[out.length - 1] === 0) out.pop();
+/** A list of changes, rounded, stopping at the last one that isn't `neutral`. */
+function trimmed(list: readonly number[] | undefined, neutral: number): number[] {
+  const out = (list ?? []).map((e) => (e === undefined || e === null || Number.isNaN(e) ? neutral : round(e)));
+  while (out.length && out[out.length - 1] === neutral) out.pop();
   return out;
+}
+
+/** The edits that change anything; none at all → null, so a plain render keeps its key. */
+export function activeEdits(edits: SpeechEdits): SpeechEdits | null {
+  const pitch = trimmed(edits.pitch, 0), length = trimmed(edits.length, 1), pause = trimmed(edits.pause, 0);
+  if (!pitch.length && !length.length && !pause.length) return null;
+  return { ...(pitch.length ? { pitch } : {}), ...(length.length ? { length } : {}), ...(pause.length ? { pause } : {}) };
 }
 
 export function buildRequest(state: InputState, settings: VoiceSettings): RenderRequest {
@@ -62,10 +70,10 @@ function build(state: InputState, settings: VoiceSettings): Omit<RenderRequest, 
     const edits = activeEdits(state.edits);
     const plain = renderKey(check.text, settings, lang);
     // a render without edits keeps the key it always had (English: the same as before the graph)
-    const key = edits.length ? `${plain}|${JSON.stringify(edits)}` : plain;
+    const key = edits ? `${plain}|${JSON.stringify(edits)}` : plain;
     const base = { key, basis, error: check.error, warning: check.warning, prepared: check.prepared };
     if (check.error) return base;
-    const input: SynthInput = lang === "en" ? { kind: "text", text: check.text, edits } : { kind: "draft", draft: check.prepared!.draft, edits };
+    const input: SynthInput = lang === "en" ? { kind: "text", text: check.text, edits: edits ?? undefined } : { kind: "draft", draft: check.prepared!.draft, edits: edits ?? undefined };
     return { ...base, input };
   }
 
@@ -77,8 +85,9 @@ function build(state: InputState, settings: VoiceSettings): Omit<RenderRequest, 
   const { rate: _rate, body: _body, ...options } = toRenderOptions(settings);
   const { pitch: _pitch, ...bodyRest } = toBodySpec(settings);
   const parsed = parseMelody(song.melody);
-  const notes = "notes" in parsed ? parsed.notes : undefined;
-  const key = JSON.stringify(["sing", lang, lyrics, notes ?? song.melody, bpm, vibrato, { ...options, body: bodyRest }]);
+  const tune = "notes" in parsed ? parsed : undefined;
+  const notes = tune?.notes;
+  const key = JSON.stringify(["sing", lang, lyrics, tune ?? song.melody, bpm, vibrato, { ...options, body: bodyRest }]);
   const fail = (error: string, extra: Partial<RenderRequest> = {}): Omit<RenderRequest, "text"> => ({ key, basis, error, warning: null, notes, ...extra });
   if (!lyrics) return fail("Type lyrics to sing.");
   if (lyrics.length > MAX_TEXT_LENGTH) return fail(`Lyrics are too long (max ${MAX_TEXT_LENGTH} characters).`);
@@ -90,14 +99,14 @@ function build(state: InputState, settings: VoiceSettings): Omit<RenderRequest, 
       return fail(`The lyrics have ${syllables} syllable${syllables === 1 ? "" : "s"} (chimera-kit's count; ~ holds the previous one), the melody ${notes!.length} note${notes!.length === 1 ? "" : "s"}.`, { syllables });
     }
     const warning = /[^\p{Script=Latin}\P{L}]/u.test(lyrics) ? "Non-English letters are skipped when singing in English." : null;
-    return { key, basis, error: null, warning, notes, syllables, input: { kind: "song", lyrics, notes: notes!, bpm, vibrato } };
+    return { key, basis, error: null, warning, notes, syllables, input: { kind: "song", lyrics, tune: tune!, bpm, vibrato } };
   }
 
-  const { prepared, syllables } = prepareSong(lang, lyrics, notes ?? null, { ...song, bpm, vibrato });
+  const { prepared, syllables } = prepareSong(lang, lyrics, tune ?? null, { ...song, bpm, vibrato });
   const errors = prepared.issues.filter((i) => i.level === "error").map((i) => i.message);
   const warnings = prepared.issues.filter((i) => i.level === "warning").map((i) => i.message);
   if ("error" in parsed) errors.unshift(parsed.error);
   const warning = warnings.length ? warnings.join(" ") : null;
   if (errors.length) return { key, basis, error: errors.join(" "), warning, prepared, notes, syllables };
-  return { key, basis, error: null, warning, prepared, notes, syllables, input: { kind: "sung", draft: prepared.draft, notes: notes!, bpm } };
+  return { key, basis, error: null, warning, prepared, notes, syllables, input: { kind: "sung", draft: prepared.draft, tune: tune!, bpm } };
 }

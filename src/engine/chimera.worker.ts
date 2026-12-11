@@ -14,9 +14,10 @@
  * Rendering the planned score (not the text) makes the phoneme timeline exact by construction:
  * the score's timing is honoured to the sample (verified: 2.138 s score → 2.138 s audio).
  */
-import { type BodySpec, createVoice, type Curve, type Mood, type Note, type Score, type Voice } from "chimera-kit";
+import { type BodySpec, createVoice, type Curve, type Mood, type Score, type Voice } from "chimera-kit";
+import type { Melody } from "../lang/song";
 import type { ScoreDraft } from "../lang/types";
-import type { PitchHandle } from "./pitchEdit";
+import type { PitchHandle, SpeechEdits } from "./pitchEdit";
 import { countSyllables, planInput } from "./planInput";
 
 export interface SynthRequest {
@@ -28,14 +29,14 @@ export interface SynthRequest {
 
 /** What to render. */
 export type SynthInput =
-  /** English, planned by chimera-kit; `edits`: semitones per syllable (pitch graph). */
-  | { kind: "text"; text: string; edits?: number[] }
+  /** English, planned by chimera-kit; `edits`: the pitch graph's changes. */
+  | { kind: "text"; text: string; edits?: SpeechEdits }
   /** Korean / IPA speech from our front end (pitch as a ratio to the voice's own). */
-  | { kind: "draft"; draft: ScoreDraft; edits?: number[] }
-  /** English lyrics on notes, planned by chimera-kit's song planner. */
-  | { kind: "song"; lyrics: string; notes: Note[]; bpm: number; vibrato: number }
+  | { kind: "draft"; draft: ScoreDraft; edits?: SpeechEdits }
+  /** English lyrics on notes, planned by chimera-kit's song planner (rests inserted by us). */
+  | { kind: "song"; lyrics: string; tune: Melody; bpm: number; vibrato: number }
   /** Korean / IPA lyrics on notes, built by our song builder (pitch in Hz). */
-  | { kind: "sung"; draft: ScoreDraft; notes: Note[]; bpm: number };
+  | { kind: "sung"; draft: ScoreDraft; tune: Melody; bpm: number };
 
 export type ToWorker =
   | { type: "open"; wasm: string; dictionary: string }

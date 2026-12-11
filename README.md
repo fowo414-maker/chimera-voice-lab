@@ -26,9 +26,10 @@ npm run verify:engine  # load the real WASM engine in Node and check each settin
 
 > **Pitch graph and singing.** Above the phoneme timeline, the pitch the voice was given is drawn
 > on a semitone scale with a handle per syllable: drag one up or down and the new version renders
-> and plays from that word. **Sing** mode sings lyrics on a melody you write (`C4 D4:0.5 E4:2`),
-> one note per syllable, in English (chimera-kit's own song planner), Korean or IPA (this lab's
-> song builder on the same front ends); there the handles are the notes. Both are measured in the
+> and plays from that word. A grip at each syllable's end changes its length, and one under each
+> word adds a pause after it. **Sing** mode sings lyrics on a melody you write (`C4 D4:0.5 E4:2`),
+> one note per syllable, with rests (`r:1`), in English (chimera-kit's own song planner), Korean or IPA (this lab's
+> song builder on the same front ends); there the handles are the notes, their lengths (in beats) and the rests between them. Both are measured in the
 > audio (`npm run verify:pitch-song`). Details and limits: **[docs/PITCH_AND_SINGING.md](docs/PITCH_AND_SINGING.md)** (Korean).
 
 ---

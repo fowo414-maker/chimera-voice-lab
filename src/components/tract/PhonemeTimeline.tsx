@@ -122,17 +122,17 @@ export function PhonemeTimeline({ score, notes, player, playback, onError, pitch
               {!pitch.editable
                 ? pitch.perf === "sing"
                   ? "Sing the current lyrics to edit their notes"
-                  : "Speak the current text to edit its pitch"
+                  : "Speak the current text to edit its pitch, lengths and pauses"
                 : pitch.perf === "sing"
-                  ? "Drag a note up or down"
-                  : "Drag a syllable up or down · double-click to undo"}
+                  ? "Note: drag up/down for pitch · end grip for length · ⏸ under a word for a rest"
+                  : "Syllable: drag up/down for pitch · end grip for length · ⏸ under a word for a pause · double-click undoes"}
             </span>
           )}
-          {pitch && pitch.perf === "speak" && pitch.edits.length > 0 && (
-            <button type="button" className="chip" disabled={!pitch.editable} title="Back to the planned intonation" onClick={pitch.onReset}>
-              Reset pitch
+          {pitch && pitch.perf === "speak" && (pitch.edits.pitch?.length || pitch.edits.length?.length || pitch.edits.pause?.length) ? (
+            <button type="button" className="chip" disabled={!pitch.editable} title="Back to the planned pitch, lengths and pauses" onClick={pitch.onReset}>
+              Reset edits
             </button>
-          )}
+          ) : null}
           <span className="timeline__label">Speed</span>
           <Segmented
             label="Playback speed"

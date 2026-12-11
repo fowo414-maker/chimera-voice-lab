@@ -34,18 +34,104 @@ export interface SongSettings {
 export const MIN_BPM = 30;
 export const MAX_BPM = 300;
 
-/** Melody text → notes, or the reason it can't be read (chimera-kit's own parser and messages). */
-export function parseMelody(text: string): { notes: Note[] } | { error: string } {
+/** A melody: the notes sung, and the rests (in beats) before the first note and after each note. */
+export interface Melody {
+  notes: Note[];
+  /** rests[k]: beats of silence after note k (0: none). */
+  rests: number[];
+  /** Beats of silence before the first note. */
+  lead: number;
+}
+
+/** A rest in melody text: r, rest, _, - or ~ (chimera-kit's rest marks), with an optional length (r:2). */
+const REST = /^(r|rest|_|-|~)(?::(.*))?$/i;
+const restBeats = (token: string): number | null | undefined => {
+  const m = REST.exec(token);
+  if (!m) return undefined;
+  if (m[2] === undefined) return 1;
+  const b = Number(m[2]);
+  return /^(\d+\.?\d*|\.\d+)$/.test(m[2]) && b > 0 ? b : null;
+};
+
+/**
+ * Melody text → notes and rests, or the reason it can't be read. Notes go through chimera-kit's
+ * own parser (and its messages); rests (r:1) are this lab's addition: chimera-kit's songs have
+ * none, so the lab inserts the silences itself.
+ */
+export function parseMelody(text: string): Melody | { error: string } {
+  const noteTokens: string[] = [];
+  const rests: number[] = [];
+  let lead = 0;
+  for (const token of text.split(/\s+/)) {
+    if (!token || token === "|") continue;
+    const r = restBeats(token);
+    if (r === null) return { error: `Melody: "${token}" needs a length above 0, in beats, like r:0.5` };
+    if (r !== undefined) {
+      if (noteTokens.length) rests[noteTokens.length - 1] += r;
+      else lead += r;
+      continue;
+    }
+    noteTokens.push(token);
+    rests.push(0);
+  }
+  if (!noteTokens.length) return { error: "Melody: A melody needs at least one note" };
   let notes: Note[];
   try {
-    notes = melody(text);
+    notes = melody(noteTokens.join(" "));
   } catch (e) {
     const message = (e instanceof Error ? e.message : String(e)).replace(/^chimera-kit:\s*/, "");
     return { error: `Melody: ${message.charAt(0).toUpperCase()}${message.slice(1)}` };
   }
   const out = notes.find((n) => n.midi < MIN_MIDI || n.midi > MAX_MIDI);
   if (out) return { error: `Melody: ${noteName(out.midi)} is outside the range this lab sings, ${noteName(MIN_MIDI)} to ${noteName(MAX_MIDI)}.` };
-  return { notes };
+  return { notes, rests, lead };
+}
+
+const fmtBeats = (b: number) => String(Math.round(b * 1000) / 1000);
+
+/** The text tokens of a melody with, for each, the index of the note it is (-1: a rest or bar). */
+function tokens(text: string): { parts: string[]; note: number[] } {
+  const parts = text.split(/(\s+)/);
+  const note: number[] = [];
+  let k = -1;
+  for (const p of parts) note.push(p.trim() && p !== "|" && restBeats(p) === undefined ? ++k : -1);
+  return { parts, note };
+}
+
+/** Sets note k's length in melody text (the pitch and everything else stay as typed). */
+export function setNoteBeats(text: string, k: number, beats: number): string {
+  const { parts, note } = tokens(text);
+  const i = note.indexOf(k);
+  if (i < 0) return text;
+  const pitch = parts[i].split(":")[0];
+  parts[i] = Math.abs(beats - 1) < 1e-9 ? pitch : `${pitch}:${fmtBeats(beats)}`;
+  return parts.join("");
+}
+
+/** Sets the rest after note k (k = -1: before the first note) to `beats` (0: no rest). */
+export function setRestAfter(text: string, k: number, beats: number): string {
+  const { parts, note } = tokens(text);
+  const from = k < 0 ? 0 : note.indexOf(k) + 1;
+  if (k >= 0 && from === 0) return text;
+  let to = note.findIndex((n, i) => i >= from && n >= 0);
+  if (to < 0) to = parts.length;
+  // drop the rests already there with the space before them (after them at the very start);
+  // bar lines and all other spacing stay as typed
+  // the new rest takes the place (and the space before it, a line break say) of the first old one
+  let gap = " ";
+  for (let i = to - 1; i >= from; i--) {
+    if (i >= parts.length || !parts[i].trim() || restBeats(parts[i]) === undefined) continue;
+    if (i > 0) {
+      gap = parts[i - 1] || " ";
+      parts.splice(i - 1, 2);
+    } else parts.splice(0, 2);
+  }
+  const rest = beats > 1e-9 ? (Math.abs(beats - 1) < 1e-9 ? "r" : `r:${fmtBeats(beats)}`) : "";
+  if (rest) {
+    if (k < 0) parts.unshift(rest, " ");
+    else parts.splice(from, 0, gap, rest);
+  }
+  return parts.join("");
 }
 
 /** Notes → melody text ("C4 D4:0.5"); a length of one beat is left out. */
@@ -60,7 +146,7 @@ export function formatMelody(notes: readonly Note[]): string {
 export function transposeNotes(text: string, deltas: readonly number[]): string {
   let k = -1;
   return text.replace(/\S+/g, (token) => {
-    if (token === "|") return token;
+    if (token === "|" || restBeats(token) !== undefined) return token;
     k++;
     const d = Math.round(deltas[k] ?? 0);
     if (!d) return token;
@@ -154,8 +240,10 @@ const VIBRATO_BLOOM = 0.25;
  * consonants; those come before the beat, as a singer places them; the pitch slides through the
  * consonants from note to note.
  */
-export function buildSongDraft(units: SungUnit[], notes: readonly Note[], bpm: number, vibrato: number, wordTexts: string[]): { draft: ScoreDraft; notes: (SoundNote | null)[] } {
+export function buildSongDraft(units: SungUnit[], tune: Melody, bpm: number, vibrato: number, wordTexts: string[]): { draft: ScoreDraft; notes: (SoundNote | null)[] } {
+  const { notes } = tune;
   const spb = 60 / bpm;
+  const restSec = (k: number) => (tune.rests[k] ?? 0) * spb;
   // a held vowel takes its syllable's closing consonants to the end of the hold
   const slots = units.map((u) => ({ onset: u.onset, vowel: u.vowel, coda: [...u.coda], word: u.word, hold: !!u.hold }));
   // forwards, so a run of holds carries the consonants to its last note ("난 ~ ~" → n a a a n)
@@ -166,13 +254,16 @@ export function buildSongDraft(units: SungUnit[], notes: readonly Note[], bpm: n
     }
   }
   const sum = (list: SungSound[]) => list.reduce((a, s) => a + s.dur, 0);
+  // beat k: when note k's vowel starts; a rest after a note pushes the next beat later
   const beats: number[] = [];
-  let beat = LEAD + sum(slots[0]?.onset ?? []);
-  for (const n of notes) {
+  const noteEnds: number[] = [];
+  let beat = LEAD + tune.lead * spb + sum(slots[0]?.onset ?? []);
+  notes.forEach((n, k) => {
     beats.push(beat);
-    beat += n.beats * spb;
-  }
-  const end = beat;
+    noteEnds.push(beat + n.beats * spb);
+    beat += n.beats * spb + restSec(k);
+  });
+  const end = noteEnds[noteEnds.length - 1];
 
   const sounds: Sound[] = [];
   const soundNotes: (SoundNote | null)[] = [];
@@ -197,9 +288,11 @@ export function buildSongDraft(units: SungUnit[], notes: readonly Note[], bpm: n
   push("_", 0, beats[0] - sum(slots[0].onset), null);
   slotStart[0] = place(slots[0].onset, beats[0], 1);
   slots.forEach((slot, i) => {
-    const noteEnd = i + 1 < slots.length ? beats[i + 1] : end;
     const next = slots[i + 1];
-    const tail = sum(slot.coda) + (next ? sum(next.onset) : 0);
+    const rest = restSec(i);
+    // without a rest the next syllable's consonants end the note; after a rest they start it
+    const noteEnd = noteEnds[i];
+    const tail = sum(slot.coda) + (next && !rest ? sum(next.onset) : 0);
     const room = (noteEnd - beats[i]) * CONSONANT_SHARE;
     const scale = tail > room ? room / tail : 1;
     const vowelEnd = noteEnd - tail * scale;
@@ -211,9 +304,18 @@ export function buildSongDraft(units: SungUnit[], notes: readonly Note[], bpm: n
       t += s.dur * scale;
     }
     slotEnd[i] = t;
-    if (next) slotStart[i + 1] = place(next.onset, noteEnd, scale);
+    if (!next) return;
+    if (!rest) {
+      slotStart[i + 1] = place(next.onset, noteEnd, scale);
+      return;
+    }
+    const onset = sum(next.onset);
+    const s2 = onset > rest * 0.8 ? (rest * 0.8) / onset : 1;
+    const start = beats[i + 1] - onset * s2;
+    push("_", t, start, null); // the rest
+    slotStart[i + 1] = place(next.onset, beats[i + 1], s2);
   });
-  const duration = end + 0.3;
+  const duration = end + restSec(notes.length - 1) + 0.3;
   push("_", sounds[sounds.length - 1].t1, duration, null);
 
   // pitch: each note flat over its vowel, sliding through the consonants between
@@ -267,7 +369,8 @@ export function buildSongDraft(units: SungUnit[], notes: readonly Note[], bpm: n
 }
 
 /** Korean / IPA lyrics on a melody → what the engine needs, or why it can't be sung yet. */
-export function prepareSong(lang: "ko" | "ipa", lyrics: string, notes: readonly Note[] | null, song: SongSettings): { prepared: Prepared; syllables: number } {
+export function prepareSong(lang: "ko" | "ipa", lyrics: string, tune: Melody | null, song: SongSettings): { prepared: Prepared; syllables: number } {
+  const notes = tune?.notes ?? null;
   const { units, wordTexts, views, issues } = lyricUnits(lang, lyrics);
   const empty: ScoreDraft = { duration: 0, sounds: [], words: [], pitch: [] };
   const fail = (extra?: Issue) => ({ prepared: { lang, draft: empty, notes: [], words: views, issues: extra ? [...issues, extra] : issues }, syllables: units.length });
@@ -278,7 +381,7 @@ export function prepareSong(lang: "ko" | "ipa", lyrics: string, notes: readonly 
       message: `The lyrics have ${units.length} syllable${units.length === 1 ? "" : "s"} (one note each; ~ holds the previous one), the melody ${notes.length} note${notes.length === 1 ? "" : "s"}.`,
     });
   }
-  const { draft, notes: soundNotes } = buildSongDraft(units, notes, song.bpm, song.vibrato, wordTexts);
+  const { draft, notes: soundNotes } = buildSongDraft(units, tune!, song.bpm, song.vibrato, wordTexts);
   return { prepared: { lang, draft, notes: soundNotes, words: views, issues }, syllables: units.length };
 }
 

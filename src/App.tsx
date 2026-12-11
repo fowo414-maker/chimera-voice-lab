@@ -10,7 +10,9 @@ import { PhonemeTimeline } from "./components/tract/PhonemeTimeline";
 import { VocalTractVisualizer } from "./components/tract/VocalTractVisualizer";
 import { EXAMPLES, SONG_EXAMPLES } from "./data/examples";
 import type { InputLanguage } from "./lang";
-import { parseMelody, type SongSettings, transposeNotes } from "./lang/song";
+import { parseMelody, setNoteBeats, setRestAfter, type SongSettings, transposeNotes } from "./lang/song";
+import type { SpeechEdits } from "./engine/pitchEdit";
+import type { LaneChange } from "./components/tract/PitchLane";
 import { basisOf, buildRequest, type Performance } from "./engine/renderInput";
 import { useAudioPlayer } from "./hooks/useAudioPlayer";
 import { useChimera } from "./hooks/useChimera";
@@ -21,7 +23,7 @@ import type { SynthesisResult } from "./types/voice";
 import { downloadFile } from "./utils/download";
 import { encodeWav } from "./utils/wav";
 
-const NO_EDITS: number[] = [];
+const NO_EDITS: SpeechEdits = {};
 
 function wavFilename(result: SynthesisResult): string {
   const { body, mood } = result.settings;
@@ -57,7 +59,7 @@ export default function App() {
   }));
   // the pitch graph's edits belong to one text: another text (or language) starts unedited
   // edits per text (basis), so going back to a text finds its edits again
-  const [edits, setEdits] = useState<Record<string, number[]>>({});
+  const [edits, setEdits] = useState<Record<string, SpeechEdits>>({});
   const [englishSyllables, setEnglishSyllables] = useState<number | null>(null);
   const text = texts[perf][lang];
   const song = songs[lang];
@@ -121,26 +123,54 @@ export default function App() {
   };
 
   /**
-   * The pitch graph let go of a handle. Speech: `values` are the edits (semitones per syllable).
-   * Song: `values` are semitone moves per note, written into the melody. Either way the new
-   * version is rendered and played from the word that changed.
+   * A change made on the pitch graph. Speech: it becomes part of this text's edits (pitch,
+   * syllable lengths, pauses). Song: it is written into the melody text (a note's pitch or
+   * beats, a rest after a note). Either way the new version renders and plays from that word.
    */
-  const handlePitchCommit = (values: number[], index: number) => {
+  const handleLaneChange = (change: LaneChange) => {
     if (!result || !editable) return;
-    const from = wordStart(result.handles[index]?.t0 ?? 0);
+    const t =
+      change.kind === "pause"
+        ? (result.score.words?.[change.word]?.t0 ?? 0)
+        : (result.handles[change.index]?.t0 ?? 0);
+    const from = wordStart(t);
     if (perf === "speak") {
-      setEdits((all) => ({ ...all, [basis]: values }));
-      void speech.speak(buildRequest({ perf, lang, text, song, edits: values, englishSyllables }, voice.settings), voice.settings, from);
+      // on top of what is heard (the graph shows the rendered edits)
+      const now = result.edits;
+      const list = (xs: number[] | undefined, i: number, v: number, neutral: number) => {
+        const out = [...(xs ?? [])];
+        while (out.length < i) out.push(neutral);
+        out[i] = v;
+        return out;
+      };
+      const next: SpeechEdits =
+        change.kind === "pitch"
+          ? { ...now, pitch: change.values }
+          : change.kind === "length"
+            ? { ...now, length: list(now.length, change.index, change.value, 1) }
+            : { ...now, pause: list(now.pause, change.word, change.value, 0) };
+      setEdits((all) => ({ ...all, [basis]: next }));
+      void speech.speak(buildRequest({ perf, lang, text, song, edits: next, englishSyllables }, voice.settings), voice.settings, from).then((rendered) => {
+        // not rendered (failed or replaced): unless a newer change took its place, the stored edits
+        // go back to what is heard, so the next Speak doesn't bring the failed change back
+        if (!rendered) setEdits((all) => (all[basis] === next ? { ...all, [basis]: now } : all));
+      });
       return;
     }
-    // only the moved notes are rewritten in the melody text (bar lines and the rest stay as typed)
-    const nextSong = { ...song, melody: transposeNotes(song.melody, values) };
+    // only what changed is rewritten in the melody text (bar lines and the rest stay as typed)
+    const melody =
+      change.kind === "pitch"
+        ? transposeNotes(song.melody, change.values)
+        : change.kind === "length"
+          ? setNoteBeats(song.melody, change.index, change.value)
+          : setRestAfter(song.melody, change.note, change.value);
+    const nextSong = { ...song, melody };
     setSongs((all) => ({ ...all, [lang]: nextSong }));
-    void speech.speak(buildRequest({ perf, lang, text, song: nextSong, edits: [], englishSyllables }, voice.settings), voice.settings, from);
+    void speech.speak(buildRequest({ perf, lang, text, song: nextSong, edits: NO_EDITS, englishSyllables }, voice.settings), voice.settings, from);
   };
   const handlePitchReset = () => {
-    setEdits((all) => ({ ...all, [basis]: [] }));
-    void speech.speak(buildRequest({ perf, lang, text, song, edits: [], englishSyllables }, voice.settings), voice.settings);
+    setEdits((all) => ({ ...all, [basis]: {} }));
+    void speech.speak(buildRequest({ perf, lang, text, song, edits: NO_EDITS, englishSyllables }, voice.settings), voice.settings);
   };
 
   const handlePlayPause = () => {
@@ -247,9 +277,11 @@ export default function App() {
                       base: result.basePitch,
                       actual: result.score.pitch,
                       handles: result.handles,
+                      words: result.score.words ?? [],
+                      sounds: result.score.sounds,
                       edits: result.edits,
                       editable: editable && speech.phase !== "synthesizing",
-                      onCommit: handlePitchCommit,
+                      onCommit: handleLaneChange,
                       onReset: handlePitchReset,
                     }
                   : undefined

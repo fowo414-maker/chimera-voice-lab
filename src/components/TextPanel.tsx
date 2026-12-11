@@ -91,7 +91,7 @@ export function TextPanel(props: TextPanelProps) {
             { value: "sing", label: "Sing", hint: "Sing the lyrics on a melody, one note per syllable" },
           ]}
         />
-        <span className="perf-row__hint">{singing ? "one note per syllable · ~ holds the previous vowel" : "drag the pitch graph below the tract to reshape the intonation"}</span>
+        <span className="perf-row__hint">{singing ? "one note per syllable · ~ holds the previous vowel · r in the melody rests" : "the graph below the tract reshapes pitch, syllable lengths and pauses"}</span>
       </div>
 
       <div className="field">
@@ -229,8 +229,8 @@ function SongFields(props: TextPanelProps) {
           className={`input${melodyValid ? "" : " is-invalid"}`}
           value={song.melody}
           spellCheck={false}
-          aria-label="Melody: notes with their lengths in beats, e.g. C4 D4:0.5 E4:2"
-          placeholder="C4 D4:0.5 E4:2  (note:beats)"
+          aria-label="Melody: notes with their lengths in beats, e.g. C4 D4:0.5 E4:2; r:1 is a one-beat rest"
+          placeholder="C4 D4:0.5 r E4:2  (note:beats · r:beats rest)"
           onChange={(e) => onSongChange({ melody: e.target.value })}
         />
       </label>

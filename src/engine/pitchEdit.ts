@@ -1,4 +1,5 @@
-import { type Curve, type Note, type Score, valueAt } from "chimera-kit";
+import { type Curve, type Score, valueAt } from "chimera-kit";
+import type { Melody } from "../lang/song";
 import { isVowelPhone } from "../lang/inventory";
 
 /**
@@ -8,8 +9,11 @@ import { isVowelPhone } from "../lang/inventory";
 export interface PitchHandle {
   t0: number;
   t1: number;
-  /** Singing: the note's MIDI pitch. */
+  /** Singing: the note's MIDI pitch, its length in beats, where it ends (its beats run out) and the rest after it (beats). */
   midi?: number;
+  beats?: number;
+  end?: number;
+  rest?: number;
 }
 
 /** The engine takes pitch from 20 to 2000 Hz (measured: it refuses a score outside that). */
@@ -39,10 +43,12 @@ const DIPHTHONG_TAIL: Record<string, string[]> = { o: ["u", "ʊ"], a: ["ɪ", "ʊ
 
 /**
  * The syllables of a spoken score, one handle each: every vowel sound (with `joinDiphthongs`, an
- * English diphthong's two sounds together).
+ * English diphthong's two sounds together — within a word only: "saw it" is two syllables, and
+ * must stay two when a pause goes between them, or every later edit would move a syllable).
  */
 export function vowelHandles(score: Score, joinDiphthongs: boolean): PitchHandle[] {
   const out: PitchHandle[] = [];
+  const wordStarts = (score.words ?? []).map((w) => w.t0);
   let prev: string | null = null;
   for (const s of score.sounds) {
     if (!isVowelPhone(s.sound)) {
@@ -50,7 +56,8 @@ export function vowelHandles(score: Score, joinDiphthongs: boolean): PitchHandle
       continue;
     }
     const last = out[out.length - 1];
-    if (joinDiphthongs && prev && last && Math.abs(last.t1 - s.t0) < 1e-6 && DIPHTHONG_TAIL[prev]?.includes(s.sound)) {
+    const newWord = wordStarts.some((t) => Math.abs(t - s.t0) < 1e-6);
+    if (joinDiphthongs && prev && last && !newWord && Math.abs(last.t1 - s.t0) < 1e-6 && DIPHTHONG_TAIL[prev]?.includes(s.sound)) {
       last.t1 = s.t1;
       prev = null; // a diphthong has two parts, not three
       continue;
@@ -123,14 +130,15 @@ export function applyOffsets(curve: Curve, handles: PitchHandle[], offsets: read
  * note's vowel on its beat (verified on kit's plans), so beat k is the first vowel's start plus
  * the beats before it; the handle runs from there to the end of the vowel (or the next beat).
  */
-export function noteHandles(score: Score, notes: readonly Note[], bpm: number): PitchHandle[] {
+export function noteHandles(score: Score, tune: Pick<Melody, "notes" | "rests">, bpm: number): PitchHandle[] {
   const first = score.sounds.find((s) => isVowelPhone(s.sound));
   if (!first) return [];
   const spb = 60 / bpm;
   const out: PitchHandle[] = [];
   let beat = first.t0;
-  for (const note of notes) {
+  for (const [k, note] of tune.notes.entries()) {
     const next = beat + note.beats * spb;
+    const rest = tune.rests[k] ?? 0;
     let t1 = next;
     const start = score.sounds.findIndex((s) => s.t1 > beat + 1e-4);
     for (let i = start; i >= 0 && i < score.sounds.length; i++) {
@@ -141,8 +149,8 @@ export function noteHandles(score: Score, notes: readonly Note[], bpm: number): 
         break;
       }
     }
-    out.push({ t0: beat, t1, midi: note.midi });
-    beat = next;
+    out.push({ t0: beat, t1, midi: note.midi, beats: note.beats, end: next, rest });
+    beat = next + rest * spb;
   }
   return out;
 }
@@ -163,3 +171,22 @@ export function warpTime(before: Score, after: Score, t: number): number {
   }
   return after.duration;
 }
+
+/**
+ * What the pitch graph changes in speech, per syllable (handle) and per word. Lists stop at the
+ * last change; a missing entry is "as planned".
+ */
+export interface SpeechEdits {
+  /** Semitones per syllable. */
+  pitch?: number[];
+  /** Length factor per syllable's vowel (1: as planned). */
+  length?: number[];
+  /** Seconds of silence after each word. */
+  pause?: number[];
+}
+
+/** Syllable lengths: from 0.4× to 4× the planned vowel. */
+export const MIN_LENGTH = 0.4;
+export const MAX_LENGTH = 4;
+/** Longest pause the graph inserts after a word (s). */
+export const MAX_PAUSE = 3;
