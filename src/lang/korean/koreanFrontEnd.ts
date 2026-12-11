@@ -77,12 +77,14 @@ function tokenize(text: string, issues: Issue[]): Word[] {
   /** Does a number start at i? (digits, or a sign / currency / decimal point right before one) */
   const numberStarts = (k: number) =>
     digit(k) ||
-    ((chars[k] === "-" || chars[k] === "." || CURRENCY[chars[k]] !== undefined) && digit(k + 1) && (k === 0 || !/[\d\p{L}]/u.test(chars[k - 1])));
+    ((chars[k] === "-" || chars[k] === "." || CURRENCY[chars[k]] !== undefined) &&
+      (digit(k + 1) || (chars[k] === "-" && CURRENCY[chars[k + 1]] !== undefined && digit(k + 2))) && // -5, -$5
+      (k === 0 || !/[\d\p{L}]/u.test(chars[k - 1])));
   /**
    * A number at i → the Hangul to say for it (or several pieces when it doesn't read as one
    * number, e.g. 1,2,3) and its written form.
    */
-  const numberAt = (): { pieces: string[]; shown: string; piecesShown: string[] } => {
+  const numberAt = (): { pieces: string[]; piecesShown: string[] } => {
     let shown = "";
     let prefix = "";
     let currency = "";
@@ -104,22 +106,39 @@ function tokenize(text: string, issues: Issue[]): Word[] {
       pieces = [read.replace(/ /g, "")];
       piecesShown = [n];
     } else {
-      piecesShown = n.split(/[.,]/).filter(Boolean); // 1,2,3 → 일 이 삼
-      pieces = piecesShown.map((p) => readNumber(p) ?? "");
+      // 1,2,3 → 일 이 삼; a piece too long to read is reported, not said
+      piecesShown = [];
+      pieces = [];
+      for (const p of n.split(/[.,]/).filter(Boolean)) {
+        const r = readNumber(p);
+        if (r) {
+          piecesShown.push(p);
+          pieces.push(r.replace(/ /g, ""));
+        } else skipped.add(p);
+      }
+      if (!pieces.length) {
+        // nothing readable: keep what follows (원, %) from claiming a number was read
+        if (AFTER_NUMBER[chars[i]]) skipped.add(chars[i++]);
+        return { pieces: [""], piecesShown: [""] };
+      }
     }
     const last = pieces.length - 1;
     // months: 6월 and 10월 drop their final consonant (유월, 시월)
-    if (chars[i] === "월" && (n === "6" || n === "10")) pieces[last] = n === "6" ? "유" : "시";
+    const month = piecesShown[last].replace(/^0+/, "");
+    if (chars[i] === "월" && (month === "6" || month === "10")) pieces[last] = month === "6" ? "유" : "시";
     const after = AFTER_NUMBER[chars[i]];
     if (after) { pieces[last] += after; shown += chars[i++]; }
     if (currency) pieces[last] += currency;
     if (prefix) pieces[0] = prefix + pieces[0];
     const rest = chars.slice(i, i + 2).join("");
     const counter = NATIVE_COUNTERS.find((c) => rest.startsWith(c));
-    if (counter && !after) native.add(`${shown}${counter}`);
+    // native numbers only go to 99, and 개월 / 개국 take the Sino-Korean reading (삼 개월)
+    const value = Number(piecesShown[last].replace(/,/g, ""));
+    const sino = /^개[월국]/.test(chars.slice(i, i + 2).join(""));
+    if (counter && !after && !sino && Number.isInteger(value) && value >= 1 && value < 100) native.add(`${shown}${counter}`);
     piecesShown[0] = before + piecesShown[0];
     piecesShown[piecesShown.length - 1] += shown.slice(before.length + n.length); // % or °
-    return { pieces, shown, piecesShown };
+    return { pieces, piecesShown };
   };
   while (i < chars.length) {
     const c = chars[i];
@@ -133,7 +152,7 @@ function tokenize(text: string, issues: Issue[]): Word[] {
           spoken += run;
           shown += run;
         } else if (numberStarts(i) && !(chars[i] === "." && spoken)) {
-          const { pieces, shown: s, piecesShown } = numberAt();
+          const { pieces, piecesShown } = numberAt();
           if (pieces.length > 1) {
             // not one number: its pieces are words of their own
             push(spoken + pieces[0], shown + piecesShown[0]);
@@ -142,7 +161,7 @@ function tokenize(text: string, issues: Issue[]): Word[] {
             shown = piecesShown[piecesShown.length - 1];
           } else {
             spoken += pieces[0];
-            shown += s;
+            shown += piecesShown[0]; // only what was read (an unreadable piece is left out)
           }
         } else break;
       }

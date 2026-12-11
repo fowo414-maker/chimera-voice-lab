@@ -51,6 +51,10 @@ const READ = [
   ["1,2,3", "1[일] 2[이] 3[삼]"],
   ["2026년에.", "2026년에[이처니시븅녀네]"],
   ["$20", "$20[이십딸러]"],
+  ["-$5", "-$5[마이너스오달러]"],
+  ["06월", "06월[유월]"],
+  ["1,2,6월", "1[일] 2[이] 6월[유월]"],
+  ["1,123456789012345678901원", "1원[이뤈]"],
 ];
 let readFailed = 0;
 for (const [text, expected] of READ) {
@@ -62,6 +66,8 @@ if (!/skipped: #/.test(warns("#태그"))) { readFailed++; console.log("FAIL  # i
 if (!/skipped: ᅡ ᄀ/.test(warns("가\u1161 \u1100"))) { readFailed++; console.log("FAIL  stray jamo are reported"); }
 if (!/Sino-Korean only: 3시/.test(warns("3시에 만나요"))) { readFailed++; console.log("FAIL  native counter warning"); }
 if (/Sino-Korean/.test(warns("2026년"))) { readFailed++; console.log("FAIL  no counter warning for 년"); }
+if (!/skipped: 123456789012345678901/.test(warns("가 123456789012345678901"))) { readFailed++; console.log("FAIL  an unreadable number is reported"); }
+for (const t of ["3개월", "100명"]) if (/Sino-Korean/.test(warns(t))) { readFailed++; console.log(`FAIL  no counter warning for ${t}`); }
 failed += readFailed;
-console.log(readFailed ? `${readFailed} reader cases FAILED` : `PASS: ${READ.length + 4} reader cases (numbers, signs, symbols, stray jamo)`);
+console.log(readFailed ? `${readFailed} reader cases FAILED` : `PASS: ${READ.length + 7} reader cases (numbers, signs, symbols, stray jamo)`);
 process.exit(failed ? 1 : 0);
